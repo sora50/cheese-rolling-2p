@@ -405,7 +405,7 @@ export class CheeseMatch {
       const leadPlayer = aliveList[0] || this.players[0];
       const spawnX = clamp(leadPlayer.x + (this.rng() * 2 - 1) * 0.34, -0.84, 0.84);
       const leadVz = Math.max(...this.players.map((p) => p.vz));
-      this._spawnHuman(spawnX, minAliveZ - 11.5, leadVz + 3.0);
+      this._spawnHuman(spawnX, minAliveZ - 12.5, leadVz + 1.0);
       this._emit('chaser_added', {
         total: this.humans.length,
         milestone: milestone * 100,
@@ -447,7 +447,7 @@ export class CheeseMatch {
       // Joystick Up = accelerate, Down = brake; sharp lateral carving scrubs a little downhill speed
       const joyAccel = airborne
         ? 0
-        : (p.joyY > 0 ? p.joyY * 1.35 : p.joyY * 4.8);
+        : (p.joyY > 0 ? p.joyY * 1.75 : p.joyY * 4.8);
       const vxM = p.vx * WORLD_HALF_WIDTH;
       const carveDrag = airborne ? 0 : Math.abs(vxM) * 0.22;
 
@@ -643,15 +643,15 @@ export class CheeseMatch {
       for (const h of this.humans) {
         if (h.state === 'waiting') {
           h.state = 'chasing';
-          h.vz = 9.0; // crisp burst off the starting line -> cheese gets clean opening lead!
+          h.vz = 7.4; // realistic standing-start sprint -> cheese earns clean opening lead!
         }
       }
       this._emit('humans_released', {});
     }
 
-    const timeDrive = clamp(this.elapsed / 95, 0, 1) * 1.15;
+    const timeDrive = clamp(this.elapsed / 90, 0, 1) * 1.15;
     const spurtDrive = this.phase === 'last_spurt'
-      ? 2.2 + this.lastSpurtTime * 0.40
+      ? 2.0 + this.lastSpurtTime * 0.36
       : 0;
 
     for (const h of this.humans) {
@@ -699,8 +699,8 @@ export class CheeseMatch {
         h.vz *= 0.90;
         if (h.stateTimer <= 0) {
           h.state = 'chasing';
-          h.vz = Math.max(h.vz, 7.5);
-          h.diveCooldown = 2.0;
+          h.vz = Math.max(h.vz, 7.0);
+          h.diveCooldown = 2.2;
         }
         continue;
       }
@@ -715,7 +715,7 @@ export class CheeseMatch {
 
         if (h.stateTimer <= 0 && h.y <= 0.05) {
           h.state = 'chasing';
-          h.vz = Math.max(h.vz, 7.0); // energetic push-off when getting back up!
+          h.vz = Math.max(h.vz, 7.0);
           h.tumbleRot = 0;
           h.tumbleSpin = 0;
           h.lastHitObsId = -1;
@@ -734,12 +734,11 @@ export class CheeseMatch {
 
       let distBehind = target.z - h.z;
 
-      // Off-screen stranded safety net: ONLY triggers if a chaser somehow got knocked >52m behind
-      // (far off-screen), smoothly rejoining them well behind the camera so nobody vanishes forever!
+      // Off-screen stranded safety net: ONLY if knocked >52m behind, rejoin off-screen so nobody vanishes forever
       if (distBehind > 52.0) {
         h.z = target.z - 22.0;
         h.x = clamp(target.x + h.formationSpread, -0.84, 0.84);
-        h.vz = Math.max(h.vz, target.vz + 3.5);
+        h.vz = Math.max(h.vz, target.vz + 2.5);
         h.vx = 0;
         h.lastHitObsId = -1;
         distBehind = target.z - h.z;
@@ -752,31 +751,33 @@ export class CheeseMatch {
         this.elapsed > 2.6 &&
         h.diveCooldown <= 0 &&
         distBehind > 0.8 &&
-        distBehind < 3.1 &&
-        latGapM < 1.25 &&
+        distBehind < 2.9 &&
+        latGapM < 1.15 &&
         target.y < 0.65
       ) {
         h.state = 'diving';
-        h.stateTimer = 0.50;
-        h.diveCooldown = 2.5;
-        const maxDiveVx = 5.0 / WORLD_HALF_WIDTH;
-        h.vx = clamp((target.x - h.x) * 3.2, -maxDiveVx, maxDiveVx);
-        h.vz = Math.max(h.vz, target.vz) + 3.2;
-        h.vy = 4.0;
+        h.stateTimer = 0.48;
+        h.diveCooldown = 2.6;
+        const maxDiveVx = 4.6 / WORLD_HALF_WIDTH;
+        h.vx = clamp((target.x - h.x) * 3.0, -maxDiveVx, maxDiveVx);
+        h.vz = Math.max(h.vz, target.vz) + 2.3;
+        h.vy = 3.9;
         h.y = 0.14;
         this._emit('human_dive', { id: h.id, x: h.x, z: h.z });
         continue;
       }
 
-      // Relentless, natural Newtonian sprint pursuit:
-      // - On-screen (<=7.5m): competitive sprint slightly faster than cheese over time.
-      // - Recovering (>7.5m): smooth progressive sprint surge brings tripped chasers back in ~4-5s!
+      // Fair, rewarding Newtonian sprint pursuit:
+      // - On-screen (<=9.5m): ~21.1 m/s early (slightly slower than full-UP cheese 22.1 m/s, faster than neutral 18.5 m/s),
+      //   gradually ramping up over 90s so clean play reaches 200-500m+ while any mistake invites a tackle!
+      // - Off-screen (>9.5m): gentle smooth recovery boost brings tripped chasers back into visible view (~8-9m)
+      //   WITHOUT overshooting into an unfair instant tackle!
       const trig = localSlopeTrig(h.z);
-      let sprintThrust = (2.25 + timeDrive * 1.45 + spurtDrive) * h.stridePower;
+      let sprintThrust = (0.65 + timeDrive * 1.05 + spurtDrive) * h.stridePower;
       if (h.bushTimer > 0) {
         sprintThrust -= 6.2;
-      } else if (distBehind > 6.0) {
-        sprintThrust += clamp((distBehind - 6.0) * 0.48, 0, 6.8);
+      } else if (distBehind > 9.5) {
+        sprintThrust += clamp((distBehind - 9.5) * 0.30, 0, 4.4);
       } else if (distBehind < -0.6) {
         sprintThrust = -7.5;
       }
@@ -784,7 +785,7 @@ export class CheeseMatch {
       const grav = GRAVITY_SLOPE * trig.sin;
       const drag = AIR_DRAG_COEFF * 1.02 * h.vz * Math.abs(h.vz);
       const az = grav + sprintThrust - drag;
-      const maxHumanVz = distBehind > 12.0 ? 32.0 : 28.0;
+      const maxHumanVz = distBehind > 12.0 ? 27.5 : 24.5;
       h.vz = clamp(h.vz + az * DT, 2.5, maxHumanVz);
       h.z += h.vz * DT;
 

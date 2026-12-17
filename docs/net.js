@@ -6,7 +6,7 @@
  *   30Hz CheeseMatch simulation via real-time fixed-timestep accumulator (zero wall-clock drift)
  */
 
-import { CheeseMatch, DT } from './engine.js?v=9';
+import { CheeseMatch, DT } from './engine.js?v=10';
 
 const PEER_PREFIX = 'chz2p-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

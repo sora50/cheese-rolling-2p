@@ -9,7 +9,7 @@
  */
 
 import * as THREE from './vendor/three.min.js';
-import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=9';
+import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=10';
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
