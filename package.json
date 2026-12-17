@@ -1,0 +1,17 @@
+{
+  "name": "cheese-rolling-2p",
+  "version": "1.0.0",
+  "description": "Cooper's Hill 2-Player Online Cheese Rolling Survival Game for iPhone",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "ws": "^8.18.0"
+  }
+}

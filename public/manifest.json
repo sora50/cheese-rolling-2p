@@ -1,0 +1,18 @@
+{
+  "name": "チーズ転がし — 2Pサバイバル",
+  "short_name": "チーズ転がし",
+  "description": "クーパーズ・ヒルの急斜面をチーズになって転がり落ちる2人オンライン対戦ゲーム",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c4d2e",
+  "theme_color": "#2d7d46",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
