@@ -9,7 +9,7 @@
  */
 
 import * as THREE from './vendor/three.min.js';
-import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=10';
+import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=11';
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -1100,6 +1100,7 @@ export class HillRenderer {
       }
 
       toLocal3D(h.x, h.z, h.y, anchorZ, anchorHillY, model.root.position);
+      model.root.rotation.y = (h.s === 'celebrating' || h.s === 'waiting') ? 0 : (h.ya || 0);
 
       const stride = Math.sin(h.ph);
       if (h.s === 'waiting') {
@@ -1111,12 +1112,12 @@ export class HillRenderer {
         model.rightLegPivot.rotation.x = -0.35;
         model.shirtMat.color.copy(model.origShirtColor);
       } else if (h.s === 'diving') {
-        model.body.position.y = 0.65;
-        model.body.rotation.set(-1.38, 0, 0);
-        model.leftArmPivot.rotation.x = -2.85;
-        model.rightArmPivot.rotation.x = -2.85;
-        model.leftLegPivot.rotation.x = 0.35;
-        model.rightLegPivot.rotation.x = 0.15;
+        model.body.position.y = 0.68;
+        model.body.rotation.set(-1.44, 0, 0);
+        model.leftArmPivot.rotation.x = -3.05;
+        model.rightArmPivot.rotation.x = -3.05;
+        model.leftLegPivot.rotation.x = 0.38;
+        model.rightLegPivot.rotation.x = 0.16;
         model.shirtMat.color.copy(model.origShirtColor);
       } else if (h.s === 'recovery') {
         model.body.position.y = 0.28;

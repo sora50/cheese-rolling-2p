@@ -1,6 +1,6 @@
-import { HillRenderer } from './renderer.js?v=10';
-import { SoundEngine } from './audio.js?v=10';
-import { P2PNetworkClient } from './net.js?v=10';
+import { HillRenderer } from './renderer.js?v=11';
+import { SoundEngine } from './audio.js?v=11';
+import { P2PNetworkClient } from './net.js?v=11';
 
 const STORAGE_KEY = 'cheese_rolling_records_v1';
 
@@ -530,6 +530,8 @@ class CheeseRollingApp {
         if (ev.slot === this.mySlot) {
           this.sound.playHayBounce();
         }
+      } else if (ev.type === 'cheese_land') {
+        this.renderer.spawnBurst(ev.x, ev.z, 0.08, '#cde8a0', 4, 0.85);
       } else if (ev.type === 'cheese_bush') {
         this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#efc72c', 6, 1.2);
         if (ev.slot === this.mySlot) {
@@ -820,6 +822,7 @@ class CheeseRollingApp {
         x: lerp(ah.x, bh.x, alpha),
         z: lerp(ah.z, bh.z, alpha),
         y: lerp(ah.y, bh.y, alpha),
+        ya: lerp(ah.ya || 0, bh.ya || 0, alpha),
         r: lerp(ah.r, bh.r, alpha),
         ph: lerp(ah.ph, bh.ph, alpha),
       };
