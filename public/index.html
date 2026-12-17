@@ -8,15 +8,17 @@
   <meta name="apple-mobile-web-app-title" content="チーズ転がし" />
   <meta name="theme-color" content="#2d7d46" />
   <title>チーズ転がし — 2人対戦サバイバル</title>
-  <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./vendor/peerjs.min.js"></script>
 </head>
 <body>
   <div id="app">
-    <!-- Full-screen 2.5D Cooper's Hill Game Canvas -->
+    <!-- Full-screen Three.js 3D Cooper's Hill Canvas + 2D FX Overlay -->
     <canvas id="game-canvas"></canvas>
+    <canvas id="fx-canvas"></canvas>
 
     <!-- HOME SCREEN -->
     <section id="screen-home" class="screen active">
@@ -79,19 +81,19 @@
         </div>
 
         <div class="guide-card">
-          <div class="guide-title">操作はスワイプだけ！</div>
+          <div class="guide-title">操作は指1本で直感スワイプ！</div>
           <div class="guide-grid">
             <div class="guide-item">
               <span class="guide-icon">👈👉</span>
-              <span>左右スワイプで<br />滑らかに横移動</span>
+              <span>指の横位置へ<br />物理加速で追従</span>
             </div>
             <div class="guide-item">
               <span class="guide-icon">👆👇</span>
               <span>上でちょい加速<br />下でちょい減速</span>
             </div>
             <div class="guide-item">
-              <span class="guide-icon">🪨🌾</span>
-              <span>ギリギリ回避で<br />人間を激突させろ</span>
+              <span class="guide-icon">🪨💥</span>
+              <span>障害物へ誘導し<br />人間をドミノ転倒</span>
             </div>
           </div>
         </div>
@@ -186,7 +188,7 @@
       <!-- Center Big Countdown / Event Callout -->
       <div id="center-banner" class="center-banner" hidden></div>
 
-      <!-- Brief swipe hint on first 3 seconds -->
+      <!-- Brief swipe hint on first 4 seconds -->
       <div id="swipe-hint" class="swipe-hint" hidden>
         ◀▶ 左右で移動 ・ ▲▼ で微加速／微減速
       </div>
@@ -234,6 +236,6 @@
     <div id="toast" class="toast" hidden></div>
   </div>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

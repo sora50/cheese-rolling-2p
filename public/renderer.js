@@ -11,9 +11,9 @@
 
 import * as THREE from './vendor/three.min.js';
 
-const WORLD_HALF_WIDTH = 5.4; // engine x in [-1, 1] maps to [-5.4m, +5.4m]
-const SLOPE_GRADE = 0.25;     // steep Cooper's Hill downhill grade!
-const SLOPE_CURVATURE = 0.0014;
+const WORLD_HALF_WIDTH = 4.6; // matches engine.js (9.2m total slope width)
+const SLOPE_GRADE = 0.44;     // ~24-25 deg steep Cooper's Hill plunging downhill feel!
+const SLOPE_CURVATURE = 0.0018;
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -303,20 +303,20 @@ function buildCheeseMesh(slot, textures) {
   const group = new THREE.Group();
   const isRed = slot === 0;
 
-  // Main rolling Double Gloucester wheel (axis aligned along X so rotation.x rolls forward!)
-  const radius = 0.68;
-  const thickness = 0.42;
+  // Authentic compact Double Gloucester wheel (~40% of previous giant size)
+  const radius = 0.29;
+  const thickness = 0.19;
   const geo = new THREE.CylinderGeometry(radius, radius, thickness, 32, 1);
   geo.rotateZ(Math.PI / 2);
 
   const sideMat = new THREE.MeshStandardMaterial({
     map: isRed ? textures.cheeseSideRed : textures.cheeseSideBlue,
-    roughness: 0.36,
-    metalness: 0.04,
+    roughness: 0.34,
+    metalness: 0.05,
   });
   const faceMat = new THREE.MeshStandardMaterial({
     map: isRed ? textures.cheeseFaceRed : textures.cheeseFaceBlue,
-    roughness: 0.42,
+    roughness: 0.4,
     metalness: 0.02,
   });
 
@@ -326,25 +326,38 @@ function buildCheeseMesh(slot, textures) {
   wheel.position.y = radius;
   group.add(wheel);
 
-  // Smooth rounded bevel rims on both sides of the cheese wheel
-  const rimGeo = new THREE.TorusGeometry(radius - 0.045, 0.058, 12, 32);
+  // Smooth rounded bevel rims on both sides of the compact cheese wheel
+  const rimGeo = new THREE.TorusGeometry(radius - 0.022, 0.032, 12, 32);
   rimGeo.rotateY(Math.PI / 2);
   const rimMat = new THREE.MeshStandardMaterial({
     color: isRed ? 0xea8c12 : 0xe5b814,
-    roughness: 0.34,
+    roughness: 0.32,
     metalness: 0.04,
   });
   const rimL = new THREE.Mesh(rimGeo, rimMat);
-  rimL.position.set(-thickness * 0.46, 0, 0);
+  rimL.position.set(-thickness * 0.45, 0, 0);
   const rimR = new THREE.Mesh(rimGeo, rimMat);
-  rimR.position.set(thickness * 0.46, 0, 0);
+  rimR.position.set(thickness * 0.45, 0, 0);
   wheel.add(rimL, rimR);
+
+  // Crisp colored ground tracking ring directly under the compact cheese so it stays super readable!
+  const ringGeo = new THREE.RingGeometry(0.35, 0.48, 28);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: isRed ? 0xef4444 : 0x3b82f6,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const groundRing = new THREE.Mesh(ringGeo, ringMat);
+  groundRing.position.y = 0.04;
+  group.add(groundRing);
 
   // Orbiting 3D dizzy stars when stunned by rock/stump
   const starsGroup = new THREE.Group();
-  starsGroup.position.y = radius * 2.25;
+  starsGroup.position.y = radius * 2.7;
   starsGroup.visible = false;
-  const starGeo = new THREE.OctahedronGeometry(0.14, 0);
+  const starGeo = new THREE.OctahedronGeometry(0.11, 0);
   const starMat = new THREE.MeshStandardMaterial({
     color: 0xfef08a,
     emissive: 0xf59e0b,
@@ -354,12 +367,12 @@ function buildCheeseMesh(slot, textures) {
   for (let i = 0; i < 3; i++) {
     const st = new THREE.Mesh(starGeo, starMat);
     const a = (i * Math.PI * 2) / 3;
-    st.position.set(Math.cos(a) * 0.68, 0, Math.sin(a) * 0.68);
+    st.position.set(Math.cos(a) * 0.46, 0, Math.sin(a) * 0.46);
     starsGroup.add(st);
   }
   group.add(starsGroup);
 
-  return { group, wheel, sideMat, faceMat, starsGroup };
+  return { group, wheel, sideMat, faceMat, groundRing, starsGroup };
 }
 
 function buildObstacleMesh(type, variant, shared) {
@@ -823,11 +836,11 @@ export class HillRenderer {
     };
     this.shared.headbandGeo.rotateX(Math.PI / 2);
 
-    // 1. Dynamic 3D Curved Grass Hillside Mesh!
+    // 1. Dynamic 3D Curved Grass Hillside Mesh (extends far uphill behind camera & deep downhill ahead!)
     this.terrainSegX = 24;
-    this.terrainSegZ = 52;
-    this.terrainWidth = 68;
-    this.terrainLength = 148;
+    this.terrainSegZ = 60;
+    this.terrainWidth = 72;
+    this.terrainLength = 166;
     this.terrainGeo = new THREE.PlaneGeometry(
       this.terrainWidth,
       this.terrainLength,
@@ -835,18 +848,17 @@ export class HillRenderer {
       this.terrainSegZ
     );
     this.terrainGeo.rotateX(-Math.PI / 2);
-    // Keep base (x, z) coordinates for fast per-frame deformation
     const tPos = this.terrainGeo.attributes.position;
     this.terrainBaseXZ = new Float32Array(tPos.count * 2);
     for (let i = 0; i < tPos.count; i++) {
-      // Shift Z so terrain runs from +20m behind camera to -128m ahead down the slope
-      const zVal = tPos.getZ(i) - 54;
+      // Shift Z so terrain runs from +32m uphill behind focus cheese to -134m downhill ahead
+      const zVal = tPos.getZ(i) - 51;
       tPos.setZ(i, zVal);
       this.terrainBaseXZ[i * 2] = tPos.getX(i);
       this.terrainBaseXZ[i * 2 + 1] = zVal;
     }
 
-    this.textures.grass.repeat.set(4, 18);
+    this.textures.grass.repeat.set(4, 21);
     const terrainMat = new THREE.MeshStandardMaterial({
       map: this.textures.grass,
       roughness: 0.92,
@@ -878,7 +890,7 @@ export class HillRenderer {
     const crowdSkinMat = new THREE.MeshStandardMaterial({ color: 0xfad7a0, roughness: 0.55 });
     const crowdMats = crowdColors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 }));
 
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 28; i++) {
       const row = {
         leftPost: new THREE.Mesh(this.shared.postGeo, this.shared.fenceMat),
         rightPost: new THREE.Mesh(this.shared.postGeo, this.shared.fenceMat),
@@ -894,7 +906,6 @@ export class HillRenderer {
       if (row.leftTree) this.scene.add(row.leftTree);
       if (row.rightTree) this.scene.add(row.rightTree);
 
-      // Add 2 cheering 3D spectators per row outside fences
       for (const side of [-1, 1]) {
         const sp = new THREE.Group();
         const t = new THREE.Mesh(crowdTorsoGeo, crowdMats[(i * 3 + (side > 0 ? 2 : 0)) % crowdMats.length]);
@@ -962,7 +973,7 @@ export class HillRenderer {
       text,
       x: worldX,
       z: worldZ,
-      y: 1.85,
+      y: 1.65,
       color,
       scale,
       life: 1.05,
@@ -1028,13 +1039,12 @@ export class HillRenderer {
 
     for (let i = 0; i < count; i++) {
       const bx = this.terrainBaseXZ[i * 2];
-      const bz = this.terrainBaseXZ[i * 2 + 1]; // local Three.js Z (negative = ahead)
+      const bz = this.terrainBaseXZ[i * 2 + 1];
       const dz = -bz;
       const wz = focusZ + dz;
 
       const curveOffset = (hillCurveX(wz) - baseCurveX) * clamp(Math.abs(dz) / 14, 0, 1);
       const undulOffset = (hillUndulationY(wz) - baseUndulY) * clamp(Math.abs(dz) / 16, 0, 1);
-      // Slight gentle valley bowl outside the main slope width
       const edgeDist = Math.max(0, Math.abs(bx) - WORLD_HALF_WIDTH - 1.2);
       const bankLift = edgeDist * edgeDist * 0.032;
 
@@ -1044,13 +1054,12 @@ export class HillRenderer {
     pos.needsUpdate = true;
     this.terrainGeo.computeVertexNormals();
 
-    // Seamless grass stripes scrolling
-    this.textures.grass.offset.y = -(focusZ / 8.2);
+    this.textures.grass.offset.y = -(focusZ / 8.0);
   }
 
   _updateScenery(focusZ, baseCurveX, baseUndulY) {
     const spacing = this.fenceSpacing;
-    const startIdx = Math.floor((focusZ - 14) / spacing);
+    const startIdx = Math.floor((focusZ - 24) / spacing);
     const now = performance.now() * 0.007;
     const edgeX = (WORLD_HALF_WIDTH + 0.55) / WORLD_HALF_WIDTH;
 
@@ -1064,9 +1073,9 @@ export class HillRenderer {
       row.rightPost.position.set(pR.x, pR.y + 0.5, pR.z);
 
       row.leftRail.position.set(pL.x, pL.y + 0.85, pL.z - spacing * 0.5);
-      row.leftRail.rotation.x = -SLOPE_GRADE;
+      row.leftRail.rotation.x = -Math.atan(SLOPE_GRADE);
       row.rightRail.position.set(pR.x, pR.y + 0.85, pR.z - spacing * 0.5);
-      row.rightRail.rotation.x = -SLOPE_GRADE;
+      row.rightRail.rotation.x = -Math.atan(SLOPE_GRADE);
 
       if (row.leftTree) {
         row.leftTree.position.set(pL.x - 4.8 - (i % 3) * 1.8, pL.y + 0.5, pL.z);
@@ -1084,11 +1093,11 @@ export class HillRenderer {
     }
 
     // 50m Festival Arches ahead
-    const nextMilestone = Math.max(50, Math.ceil((focusZ - 8) / 50) * 50);
+    const nextMilestone = Math.max(50, Math.ceil((focusZ - 14) / 50) * 50);
     for (let i = 0; i < this.arches.length; i++) {
       const mZ = nextMilestone + i * 50;
       const arch = this.arches[i];
-      if (mZ - focusZ > 110) {
+      if (mZ - focusZ > 115) {
         arch.group.visible = false;
         continue;
       }
@@ -1108,14 +1117,21 @@ export class HillRenderer {
   }
 
   renderIdle(dt) {
-    this.idleScrollZ += dt * 12;
+    this.idleScrollZ += dt * 13;
+    const z = this.idleScrollZ;
+    const demoHumans = [
+      { id: 101, x: -0.62, z: z - 4.6, y: 0, s: 'chasing', r: 0, ph: z * 1.1, c: { shirt: '#e63946', shorts: '#1d3557', skin: '#f5cba7', hair: '#4a2c11', hat: 'none' } },
+      { id: 102, x: -0.18, z: z - 5.4, y: 0, s: 'chasing', r: 0, ph: z * 1.1 + 1.4, c: { shirt: '#f4a261', shorts: '#264653', skin: '#f0b27a', hair: '#2c1810', hat: 'headband' } },
+      { id: 103, x: 0.26, z: z - 4.9, y: 0, s: 'chasing', r: 0, ph: z * 1.1 + 2.8, c: { shirt: '#2a9d8f', shorts: '#2b2d42', skin: '#fad7a0', hair: '#8d5524', hat: 'cap' } },
+      { id: 104, x: 0.66, z: z - 6.1, y: 0, s: 'chasing', r: 0, ph: z * 1.1 + 4.0, c: { shirt: '#8338ec', shorts: '#1f2937', skin: '#f5cba7', hair: '#d4a373', hat: 'none' } },
+    ];
     const fakeState = {
       ph: 'idle',
       p: [
-        { s: 0, x: -0.28 + Math.sin(this.idleScrollZ * 0.11) * 0.34, z: this.idleScrollZ, y: 0, sp: this.idleScrollZ * 2.2, tl: Math.cos(this.idleScrollZ * 0.11) * 0.18, al: 1, md: 0, st: 0, vz: 14, tr: 0 },
-        { s: 1, x: 0.28 + Math.cos(this.idleScrollZ * 0.09) * 0.3, z: this.idleScrollZ + 3.4, y: Math.max(0, Math.sin(this.idleScrollZ * 0.25) * 0.8), sp: this.idleScrollZ * 2.2, tl: -Math.sin(this.idleScrollZ * 0.09) * 0.18, al: 1, md: 0, st: 0, vz: 14, tr: 0 },
+        { s: 0, x: -0.28 + Math.sin(z * 0.11) * 0.34, z, y: 0, sp: z * 3.1, tl: Math.cos(z * 0.11) * 0.18, al: 1, md: 0, st: 0, vz: 15, tr: 0, tx: null },
+        { s: 1, x: 0.28 + Math.cos(z * 0.09) * 0.3, z: z + 3.2, y: Math.max(0, Math.sin(z * 0.25) * 0.7), sp: z * 3.1, tl: -Math.sin(z * 0.09) * 0.18, al: 1, md: 0, st: 0, vz: 15, tr: 0, tx: null },
       ],
-      h: [],
+      h: demoHumans,
       o: [],
     };
     this.render(fakeState, 0, dt);
@@ -1133,7 +1149,6 @@ export class HillRenderer {
     this._updateTerrain(focusZ, baseCurveX, baseUndulY);
     this._updateScenery(focusZ, baseCurveX, baseUndulY);
 
-    // Slowly drift 3D clouds
     for (let i = 0; i < this.clouds.length; i++) {
       this.clouds[i].position.x += dt * (0.4 + (i % 3) * 0.2);
       if (this.clouds[i].position.x > 65) this.clouds[i].position.x = -65;
@@ -1150,12 +1165,17 @@ export class HillRenderer {
       meshObj.group.visible = true;
       toLocal3D(pl.x, pl.z, pl.y, focusZ, baseCurveX, baseUndulY, meshObj.group.position);
 
-      // True 3D rolling wheel spin + dynamic lean into lateral swipes
+      // Keep colored tracking ring resting flat on the hillside right beneath the cheese even when airborne
+      meshObj.groundRing.position.y = -pl.y + 0.05;
+      meshObj.groundRing.rotation.x = -Math.PI / 2 - Math.atan(SLOPE_GRADE);
+      const ringScale = clamp(1 - pl.y * 0.12, 0.55, 1.0);
+      meshObj.groundRing.scale.setScalar(ringScale);
+
+      // True 3D rolling wheel spin + dynamic lean into lateral turns
       meshObj.wheel.rotation.x = -pl.sp;
       meshObj.group.rotation.z = -pl.tl * 0.85;
       meshObj.group.rotation.y = -pl.tl * 0.45;
 
-      // Mud tint & stun stars
       const tint = pl.md ? 0x9c7350 : 0xffffff;
       meshObj.sideMat.color.setHex(tint);
       meshObj.faceMat.color.setHex(tint);
@@ -1205,7 +1225,6 @@ export class HillRenderer {
 
       const stride = Math.sin(h.ph);
       if (h.s === 'tumbled') {
-        // Full 3D head-over-heels cartoon tumble through the air!
         model.body.rotation.set(h.r * 1.1, h.r * 0.5, h.r * 0.85);
         model.leftArmPivot.rotation.x = -2.4;
         model.rightArmPivot.rotation.x = -2.4;
@@ -1223,12 +1242,12 @@ export class HillRenderer {
         model.rightLegPivot.rotation.x = 0;
         model.root.position.y += Math.abs(Math.sin(performance.now() * 0.014)) * 0.45;
       } else {
-        // Sprinting downhill leaning forward desperately!
-        model.body.rotation.set(-0.34, 0, stride * 0.08);
-        model.leftLegPivot.rotation.x = stride * 1.05;
-        model.rightLegPivot.rotation.x = -stride * 1.05;
-        model.leftArmPivot.rotation.x = -stride * 0.95 - 0.5;
-        model.rightArmPivot.rotation.x = stride * 0.95 - 0.5;
+        // Sprinting steeply downhill leaning forward!
+        model.body.rotation.set(-0.42, 0, stride * 0.08);
+        model.leftLegPivot.rotation.x = stride * 1.1;
+        model.rightLegPivot.rotation.x = -stride * 1.1;
+        model.leftArmPivot.rotation.x = -stride * 0.95 - 0.55;
+        model.rightArmPivot.rotation.x = stride * 0.95 - 0.55;
         model.shirtMat.color.copy(model.origShirtColor);
       }
     }
@@ -1254,41 +1273,42 @@ export class HillRenderer {
       m.material.color.set(pt.color);
     }
 
-    // 6. Smooth 3D Chase Camera Looking Down Cooper's Hill!
-    const targetCamX = focus.x * WORLD_HALF_WIDTH * 0.52;
-    this.camX = lerp(this.camX, targetCamX, clamp(dt * 8, 0, 1));
+    // 6. Pulled-Back Elevated Steep Cooper's Hill Chase Camera!
+    // Positioned uphill behind the chasing human pack so humans, both cheeses,
+    // AND the steeply plunging downhill slope ahead are ALL clearly visible in one frame!
+    const targetCamX = focus.x * WORLD_HALF_WIDTH * 0.34;
+    this.camX = lerp(this.camX, targetCamX, clamp(dt * 7.5, 0, 1));
 
-    const targetFov = 58 + clamp((focus.vz - 14) * 0.85, 0, 10) + (focus.tr > 0.2 ? 3.5 : 0);
+    const targetFov = 60 + clamp((focus.vz - 12) * 0.6, 0, 9) + (focus.tr > 0.2 ? 2.5 : 0);
     this.camFov = lerp(this.camFov, targetFov, clamp(dt * 5, 0, 1));
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
       this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
     }
 
-    this.camRoll = lerp(this.camRoll, -focus.tl * 0.14, clamp(dt * 6, 0, 1));
+    this.camRoll = lerp(this.camRoll, -focus.tl * 0.1, clamp(dt * 6, 0, 1));
 
     let shakeX = 0;
     let shakeY = 0;
     if (this.shakeTime > 0) {
-      const sm = (this.shakeMag / 22) * (this.shakeTime / 0.22);
+      const sm = (this.shakeMag / 24) * (this.shakeTime / 0.22);
       shakeX = (Math.random() - 0.5) * sm;
       shakeY = (Math.random() - 0.5) * sm;
     }
 
-    // Camera sits behind and above the focus cheese, looking steeply down the slope
     this.camera.position.set(
       this.camX + shakeX,
-      5.15 + focus.y * 0.35 + shakeY,
-      6.4
+      12.4 + focus.y * 0.22 + shakeY,
+      15.8
     );
-    const lookX = focus.x * WORLD_HALF_WIDTH * 0.65;
-    this.camera.lookAt(lookX, -2.55, -14.5);
+    const lookX = focus.x * WORLD_HALF_WIDTH * 0.42;
+    this.camera.lookAt(lookX, -8.4, -14.5);
     this.camera.rotation.z += this.camRoll;
 
     // Render True 3D WebGL Frame!
     this.renderer.render(this.scene, this.camera);
 
-    // 7. Render Crisp 2D Retina FX Overlay (Popups, Rival Marker, Speed Lines, Swipe Trail)
+    // 7. Render Crisp 2D Retina FX Overlay
     this._renderFxOverlay(state, focusSlot, focusZ, baseCurveX, baseUndulY);
   }
 
@@ -1333,13 +1353,45 @@ export class HillRenderer {
       }
     }
 
+    // Subtle self marker & finger X-target chevron for ultra-clear compact cheese tracking
+    if (state.ph !== 'idle' && focus && focus.al) {
+      const spSelf = this._projectToScreen(focus.x, focus.z, focus.y + 1.05, focusZ, baseCurveX, baseUndulY);
+      if (spSelf && spSelf.sy > 40 && spSelf.sy < H - 40) {
+        ctx.save();
+        ctx.fillStyle = focus.s === 0 ? '#ef4444' : '#2563eb';
+        ctx.beginPath();
+        ctx.moveTo(spSelf.sx, spSelf.sy + 6);
+        ctx.lineTo(spSelf.sx - 6, spSelf.sy - 3);
+        ctx.lineTo(spSelf.sx + 6, spSelf.sy - 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (focus.tx !== null && focus.tx !== undefined) {
+        const spTarget = this._projectToScreen(focus.tx, focus.z + 1.6, 0.08, focusZ, baseCurveX, baseUndulY);
+        if (spTarget && spTarget.sy > 40 && spTarget.sy < H - 30) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(254, 240, 138, 0.78)';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(spTarget.sx, spTarget.sy, 11, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
     // Floating Rival Cheese Badge (1P / 2P) or Offscreen Rear Indicator
     if (state.ph !== 'idle' && state.p.length === 2) {
       const rival = state.p[1 - focusSlot];
       if (rival && rival.al) {
         const dz = rival.z - focus.z;
         const color = rival.s === 0 ? '#ef4444' : '#2563eb';
-        if (dz < -4.2) {
+        if (dz < -11.5) {
           const sx = clamp(W * (0.5 + rival.x * 0.36), 54, W - 54);
           const sy = H - 68;
           ctx.save();
@@ -1357,18 +1409,18 @@ export class HillRenderer {
           ctx.fillText(`▼ ${Math.abs(dz).toFixed(0)}m後方`, sx, sy);
           ctx.restore();
         } else {
-          const sp = this._projectToScreen(rival.x, rival.z, rival.y + 1.8, focusZ, baseCurveX, baseUndulY);
+          const sp = this._projectToScreen(rival.x, rival.z, rival.y + 1.15, focusZ, baseCurveX, baseUndulY);
           if (sp && sp.sy > 40 && sp.sy < H - 40) {
             ctx.save();
             ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.roundRect(sp.sx - 24, sp.sy - 11, 48, 20, 10);
+            ctx.roundRect(sp.sx - 22, sp.sy - 10, 44, 18, 9);
             ctx.fill();
             ctx.strokeStyle = '#fff';
-            ctx.lineWidth = 1.8;
+            ctx.lineWidth = 1.6;
             ctx.stroke();
             ctx.fillStyle = '#fff';
-            ctx.font = '900 11px -apple-system, sans-serif';
+            ctx.font = '900 10.5px -apple-system, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(rival.s === 0 ? '1P' : '2P', sp.sx, sp.sy - 0.5);

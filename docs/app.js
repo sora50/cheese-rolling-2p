@@ -488,6 +488,15 @@ class CheeseRollingApp {
         } else if (ev.blockerSlot !== null) {
           this.renderer.spawnPopup('BLOCK!', ev.x, ev.z, '#93c5fd', 0.9);
         }
+      } else if (ev.type === 'human_domino') {
+        this.renderer.spawnBurst(ev.x, ev.z, 0.8, '#fde047', 14, 2.5);
+        if (ev.blockerSlot === this.mySlot) {
+          this.renderer.triggerShake(5, 0.14);
+          this.renderer.spawnPopup('DOMINO!! 巻き込み!', ev.x, ev.z, '#fde047', 1.2);
+          this.sound.playHumanBlock();
+        } else {
+          this.renderer.spawnPopup('巻き込み!', ev.x, ev.z, '#fca5a5', 0.95);
+        }
       } else if (ev.type === 'player_caught') {
         this.renderer.triggerShake(12, 0.32);
         this.sound.playCaught();
@@ -559,6 +568,14 @@ class CheeseRollingApp {
   _setupSwipeControls() {
     const canvas = this.el.canvas;
 
+    // Map iPhone screen X (with 10% comfortable thumb padding on each side) directly to hill X [-1, 1]
+    const screenXToTarget = (clientX) => {
+      const w = Math.max(240, window.innerWidth);
+      const pad = w * 0.10;
+      const norm = (clientX - pad) / (w - pad * 2);
+      return Math.max(-1, Math.min(1, norm * 2 - 1));
+    };
+
     const onStart = (x, y, id) => {
       if (this.mode !== 'playing') return;
       this.sound.unlock();
@@ -570,12 +587,13 @@ class CheeseRollingApp {
       this.touchLastY = y;
       this.touchStartTime = performance.now();
       this.verticalTrimTriggered = false;
+      this.pendingTargetX = screenXToTarget(x);
+      this.net.sendInput({ targetX: this.pendingTargetX });
       this.renderer.addSwipePoint(x, y);
     };
 
     const onMove = (x, y) => {
       if (!this.touchActive || this.mode !== 'playing') return;
-      const dx = x - this.touchLastX;
       const totalDx = x - this.touchStartX;
       const totalDy = y - this.touchStartY;
 
@@ -583,10 +601,11 @@ class CheeseRollingApp {
       this.touchLastY = y;
       this.renderer.addSwipePoint(x, y);
 
-      const normDx = dx / Math.max(240, window.innerWidth * 0.42);
-      this.pendingSteer += normDx * 2.55;
+      // Update direct finger X-position target for rapid physical acceleration
+      this.pendingTargetX = screenXToTarget(x);
 
-      if (!this.verticalTrimTriggered && Math.abs(totalDy) > 38 && Math.abs(totalDy) > Math.abs(totalDx) * 1.15) {
+      // Vertical swipe detection for subtle speed boost (up) / brake (down)
+      if (!this.verticalTrimTriggered && Math.abs(totalDy) > 36 && Math.abs(totalDy) > Math.abs(totalDx) * 1.1) {
         this.verticalTrimTriggered = true;
         const trim = totalDy < 0 ? 1 : -1;
         this.net.sendInput({ speedTrim: trim });
@@ -596,14 +615,10 @@ class CheeseRollingApp {
 
     const onEnd = () => {
       if (!this.touchActive) return;
-      const dt = Math.max(16, performance.now() - this.touchStartTime);
-      const totalDx = this.touchLastX - this.touchStartX;
-      if (dt < 210 && Math.abs(totalDx) > 26 && !this.verticalTrimTriggered) {
-        const flick = (totalDx / window.innerWidth) * 2.2;
-        this.net.sendInput({ flickX: flick });
-      }
       this.touchActive = false;
       this.touchId = null;
+      this.pendingTargetX = null;
+      this.net.sendInput({ release: true });
     };
 
     canvas.addEventListener('touchstart', (e) => {
@@ -761,14 +776,15 @@ class CheeseRollingApp {
     this.lastFrameTime = now;
 
     if (this.mode === 'playing' && now - this.lastInputSend >= 30) {
-      let steer = this.pendingSteer;
-      this.pendingSteer = 0;
-
-      if (this.keys.has('arrowleft') || this.keys.has('a')) steer -= 0.42;
-      if (this.keys.has('arrowright') || this.keys.has('d')) steer += 0.42;
-
-      if (Math.abs(steer) > 0.005) {
-        this.net.sendInput({ steer });
+      if (this.touchActive && typeof this.pendingTargetX === 'number') {
+        this.net.sendInput({ targetX: this.pendingTargetX });
+      } else {
+        let steer = 0;
+        if (this.keys.has('arrowleft') || this.keys.has('a')) steer -= 0.48;
+        if (this.keys.has('arrowright') || this.keys.has('d')) steer += 0.48;
+        if (steer !== 0) {
+          this.net.sendInput({ steer });
+        }
       }
       this.lastInputSend = now;
     }
