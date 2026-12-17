@@ -40,50 +40,50 @@ export const OBSTACLE_DEFS = {
   rock: {
     type: 'rock',
     category: 'hard',
-    rx: 0.74 / WORLD_HALF_WIDTH,
-    rz: 0.76,
-    height: 0.95,
-    weight: 22,
+    rx: 0.58 / WORLD_HALF_WIDTH,
+    rz: 0.62,
+    height: 0.80,
+    weight: 24,
   },
   log: {
     type: 'log',
     category: 'hard',
-    rx: 1.32 / WORLD_HALF_WIDTH, // horizontal fallen log lying across the slope!
-    rz: 0.48,
-    height: 0.62,
-    weight: 22,
+    rx: 1.08 / WORLD_HALF_WIDTH,
+    rz: 0.40,
+    height: 0.50,
+    weight: 24,
   },
   hay: {
     type: 'hay',
     category: 'bounce',
-    rx: 0.78 / WORLD_HALF_WIDTH,
-    rz: 0.80,
-    height: 1.02,
-    weight: 20,
+    rx: 0.62 / WORLD_HALF_WIDTH,
+    rz: 0.64,
+    height: 0.88,
+    weight: 22,
   },
   bush: {
     type: 'bush',
     category: 'slow',
-    rx: 0.92 / WORLD_HALF_WIDTH,
-    rz: 0.92,
-    height: 0.75,
+    rx: 0.78 / WORLD_HALF_WIDTH,
+    rz: 0.78,
+    height: 0.68,
     weight: 18,
   },
   mud: {
     type: 'mud',
     category: 'mud',
-    rx: 1.12 / WORLD_HALF_WIDTH,
-    rz: 1.32,
+    rx: 0.96 / WORLD_HALF_WIDTH,
+    rz: 1.15,
     height: 0.08,
-    weight: 12,
+    weight: 10,
   },
   bump: {
     type: 'bump',
     category: 'bounce',
-    rx: 0.92 / WORLD_HALF_WIDTH,
-    rz: 0.96,
-    height: 0.58,
-    weight: 12,
+    rx: 0.78 / WORLD_HALF_WIDTH,
+    rz: 0.82,
+    height: 0.52,
+    weight: 10,
   },
 };
 
@@ -365,22 +365,22 @@ export class CheeseMatch {
       const frictionAccel = airborne ? 0 : mu * GRAVITY_SLOPE * BASE_SLOPE_COS;
       const dragAccel = AIR_DRAG_COEFF * p.vz * Math.abs(p.vz);
 
-      // Joystick Up = accelerate, Down = brake (cannot infinitely outrun chasers alone!)
+      // Joystick Up = accelerate, Down = brake (acceleration alone cannot drop chasers off-screen!)
       const joyAccel = airborne
         ? 0
-        : (p.joyY > 0 ? p.joyY * 2.1 : p.joyY * 4.4);
-      const carveDrag = airborne ? 0 : Math.abs(p.vx) * 0.22;
+        : (p.joyY > 0 ? p.joyY * 2.2 : p.joyY * 4.8);
+      const carveDrag = airborne ? 0 : Math.abs(p.vx) * 0.18;
 
       const az = gravityAccel - frictionAccel - dragAccel + joyAccel - carveDrag;
-      p.vz = Math.max(1.8, p.vz + az * DT);
+      p.vz = Math.max(2.2, p.vz + az * DT);
 
       // Lateral Newtonian acceleration driven crisply by Floating Joystick joyX!
-      const grip = p.stunTimer > 0 ? 0.35 : airborne ? 0.28 : (p.mudTimer > 0 || p.bushTimer > 0) ? 0.62 : 1.0;
-      const desiredVx = p.joyX * 2.35; // normalized units/s (~12.2 m/s max sideways speed!)
-      const latGain = Math.abs(p.joyX) > 0.04 ? 13.5 * grip : 5.2 * grip;
-      const ax = clamp((desiredVx - p.vx) * latGain, -24.0 * grip, 24.0 * grip);
+      const grip = p.stunTimer > 0 ? 0.38 : airborne ? 0.30 : (p.mudTimer > 0 || p.bushTimer > 0) ? 0.64 : 1.0;
+      const desiredVx = p.joyX * 2.55;
+      const latGain = Math.abs(p.joyX) > 0.04 ? 15.5 * grip : 5.8 * grip;
+      const ax = clamp((desiredVx - p.vx) * latGain, -28.0 * grip, 28.0 * grip);
 
-      p.vx = clamp(p.vx + ax * DT, -3.6, 3.6);
+      p.vx = clamp(p.vx + ax * DT, -3.9, 3.9);
       p.x += p.vx * DT;
 
       // Rustic wooden fences on edges bounce cheese cleanly back into play
@@ -453,32 +453,30 @@ export class CheeseMatch {
       obs.hitFlash = 0.25;
 
       if (obs.category === 'hard') {
-        // Rock or fallen wooden log: bounces cheese up into the air & slows it down!
         const nx = dx === 0 ? (this.rng() < 0.5 ? -1 : 1) : Math.sign(dx);
         const speedMag = Math.hypot(p.vx * WORLD_HALF_WIDTH, p.vz);
         if (obs.type === 'log') {
-          // Rolling into a horizontal log pops the cheese up over it while scrubbing speed!
-          p.vy = Math.max(p.vy, 7.6 + speedMag * 0.12);
-          p.y = Math.max(p.y, 0.12);
-          p.vz = Math.max(3.6, p.vz * 0.52);
-          p.vx = clamp(p.vx + nx * 0.75, -3.2, 3.2);
+          p.vy = Math.min(6.4, Math.max(p.vy, 5.4 + speedMag * 0.05));
+          p.y = Math.max(p.y, 0.10);
+          p.vz = Math.max(3.8, p.vz * 0.54);
+          p.vx = clamp(p.vx + nx * 0.72, -3.2, 3.2);
         } else {
           p.x = clamp(obs.x + nx * (minDistX + 0.02), -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
           p.vx = clamp(nx * (1.35 + speedMag * 0.075), -3.5, 3.5);
-          p.vz = Math.max(3.2, p.vz * 0.46);
-          p.vy = Math.max(p.vy, 6.2 + speedMag * 0.14);
+          p.vz = Math.max(3.4, p.vz * 0.48);
+          p.vy = Math.min(6.2, Math.max(p.vy, 4.8 + speedMag * 0.06));
           p.y = Math.max(p.y, 0.08);
         }
         p.stunTimer = 0.28;
         this._emit('cheese_hit', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
       } else if (obs.category === 'bounce') {
-        // Hay bale or grassy bump: launches cheese high into the air (safe from grabs while high!)
-        if (p.vy <= 2.2) {
+        // Crisp realistic bounce (~1.1-1.4m peak height: safely clears grabbing chasers without flying into the sky!)
+        if (p.vy <= 2.0) {
           const pushDir = dx === 0 ? (this.rng() < 0.5 ? -1 : 1) : Math.sign(dx);
-          const speedRatio = clamp(p.vz / 16, 0.7, 1.3);
-          p.vy = (obs.type === 'hay' ? 10.4 : 9.6) * speedRatio;
+          const speedRatio = clamp(p.vz / 18, 0.8, 1.12);
+          p.vy = (obs.type === 'hay' ? 6.8 : 7.5) * speedRatio;
           p.y = Math.max(p.y, 0.12);
-          p.vx = clamp(p.vx + pushDir * 0.65, -3.2, 3.2);
+          p.vx = clamp(p.vx + pushDir * 0.6, -3.2, 3.2);
           p.vz = Math.max(6.2, p.vz * (obs.type === 'hay' ? 0.74 : 0.90));
           this._emit('cheese_bounce', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
         }
@@ -558,10 +556,11 @@ export class CheeseMatch {
         return;
       }
       this.humansReleased = true;
+      const leadVz = Math.max(this.players[0].vz, this.players[1].vz);
       for (const h of this.humans) {
         if (h.state === 'waiting') {
           h.state = 'chasing';
-          h.vz = 7.5;
+          h.vz = Math.max(9.5, leadVz * 0.92);
         }
       }
       this._emit('humans_released', {});
@@ -672,25 +671,28 @@ export class CheeseMatch {
         continue;
       }
 
-      // Newtonian downhill sprint physics: after 1s head start, pack settles visibly ~5.5-7.5m behind and closes sharply on mistakes!
+      // Keep the chasing pack visibly thrilling right in the lower half of the screen (~3.2m-5.4m behind),
+      // so acceleration alone never drops them off-screen — use obstacles to trip & slow them!
       const sinTheta = localSlopeSin(h.z);
-      let sprintThrust = (-0.25 + timeDrive * 1.4 + spurtDrive) * h.stridePower;
+      let sprintThrust = (0.35 + timeDrive * 1.4 + spurtDrive) * h.stridePower;
       if (h.bushTimer > 0) {
-        sprintThrust -= 5.8;
-      } else if (distBehind > 6.8) {
-        sprintThrust += clamp((distBehind - 6.8) * 0.65, 0, 6.0);
-      } else if (distBehind < -0.8) {
+        sprintThrust -= 6.2;
+      } else if (distBehind > 3.8) {
+        sprintThrust += clamp((distBehind - 3.8) * 1.25, 0, 10.5);
+      } else if (distBehind < 1.5 && h.diveCooldown > 0.5) {
+        sprintThrust -= 1.4;
+      } else if (distBehind < -0.6) {
         sprintThrust = -7.5;
       }
 
       const grav = GRAVITY_SLOPE * sinTheta;
-      const drag = AIR_DRAG_COEFF * 1.03 * h.vz * Math.abs(h.vz);
+      const drag = AIR_DRAG_COEFF * 1.0 * h.vz * Math.abs(h.vz);
       const az = grav + sprintThrust - drag;
-      h.vz = clamp(h.vz + az * DT, 2.0, 31.0);
+      h.vz = clamp(h.vz + az * DT, 2.0, 35.0);
       h.z += h.vz * DT;
 
-      const spreadFactor = clamp((distBehind - 2.5) / 5.5, 0, 1);
-      const aimX = clamp(target.x + h.formationSpread * spreadFactor, -0.9, 0.9);
+      const spreadFactor = clamp((distBehind - 1.6) / 3.8, 0, 1);
+      const aimX = clamp(target.x + h.formationSpread * 0.78 * spreadFactor, -0.82, 0.82);
       const desiredVx = clamp((aimX - h.x) * 2.8, -1.9, 1.9);
       const dvx = desiredVx - h.vx;
       const maxStep = h.maxLatAccel * DT;
