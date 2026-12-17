@@ -11,8 +11,8 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
-  <script src="./vendor/peerjs.min.js?v=7"></script>
+  <link rel="stylesheet" href="./styles.css?v=8" />
+  <script src="./vendor/peerjs.min.js?v=8"></script>
 </head>
 <body>
   <div id="app">
@@ -57,7 +57,7 @@
           <p id="home-error" class="error-msg" role="alert" hidden></p>
 
           <button id="btn-solo" class="btn btn-outline btn-md">
-            🏃 1人で走る（vs CPU）
+            🏃 1人で走る（記録に挑戦）
           </button>
         </div>
 
@@ -77,7 +77,7 @@
         </div>
 
         <p class="home-tip">
-          画面に指を置くとジョイスティックが出ます（左右移動・上加速・下ブレーキ）
+          画面タッチでジョイスティック操作（左右移動・上下加減速）
         </p>
       </div>
     </section>
@@ -144,11 +144,11 @@
         </div>
 
         <div class="hud-right">
-          <div id="hud-rival" class="hud-rival-pill">ライバル 0m</div>
+          <div id="hud-rival" class="hud-rival-pill" hidden>相手 同距離</div>
         </div>
       </div>
 
-      <!-- Spectating banner when caught first -->
+      <!-- Spectating banner when caught first in 2P -->
       <div id="spectate-banner" class="spectate-banner" hidden>
         <span class="spectate-dot"></span>
         <span id="spectate-text">観戦中 — あなたの記録 0 m</span>
@@ -160,9 +160,14 @@
       <!-- Center Countdown / Event Callout -->
       <div id="center-banner" class="center-banner" hidden></div>
 
-      <!-- Brief joystick hint on first 3 seconds -->
+      <!-- Solo Instant-Start Prompt (dismisses on very first touch!) -->
+      <div id="start-prompt" class="start-prompt" hidden>
+        👆 画面をタッチしてスタート
+      </div>
+
+      <!-- Brief joystick hint (dismisses immediately on first touch!) -->
       <div id="swipe-hint" class="swipe-hint" hidden>
-        指を置いてジョイスティック操作（左右移動・上下加減速）
+        指を置いてジョイスティック操作（左右・上下）
       </div>
 
       <!-- Floating Virtual Joystick (Runaway Cheese #joy + #knob!) -->
@@ -174,12 +179,12 @@
     <!-- RESULT DIALOG (Runaway Cheese Dark Forest Green Modal!) -->
     <div id="screen-result" class="modal-backdrop" hidden>
       <div class="result-card">
-        <div id="result-crown" class="result-badge-top">🏆 勝利！</div>
+        <div id="result-crown" class="result-badge-top">🧀 記録</div>
         <div id="result-big-dist" class="result-big-dist">0 m</div>
         <div id="new-record-badge" class="new-record-badge" hidden>新記録！</div>
-        <p id="result-sub" class="result-sub">最後まで逃げ切った！</p>
+        <p id="result-sub" class="result-sub">障害物をうまく使って追っ手を転ばせよう！</p>
 
-        <div class="result-players">
+        <div id="result-players" class="result-players">
           <div id="res-card-0" class="res-player res-red">
             <div class="res-tag">1P</div>
             <div id="res-name-0" class="res-name">レッド</div>
@@ -194,7 +199,7 @@
           </div>
         </div>
 
-        <div id="res-room-row" class="result-room-summary">
+        <div id="res-room-row" class="result-room-summary" hidden>
           <span>通算 <strong id="res-h2h">0勝 - 0勝</strong></span>
           <span>ルーム最高 <strong id="res-room-best">0 m</strong></span>
         </div>
@@ -210,6 +215,6 @@
     <div id="toast" class="toast" hidden></div>
   </div>
 
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=8"></script>
 </body>
 </html>

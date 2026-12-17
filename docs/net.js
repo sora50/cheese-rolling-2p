@@ -1,12 +1,12 @@
 /**
- * Serverless P2P WebRTC Multiplayer Transport (PeerJS DataChannel)
+ * Serverless P2P WebRTC Multiplayer Transport (PeerJS DataChannel) — v8
  *
- * Host (1P) creates a 4-char room code, registers PeerJS ID `chz2p-<CODE>`,
- * and runs the authoritative 30Hz CheeseMatch simulation locally while streaming
- * snapshots to Guest (2P) over a low-latency WebRTC DataChannel.
+ * - Pure Solo Mode: 1-cheese survival launching straight from 'wait_input' on first touch
+ * - Online 2P Mode: Host (1P) creates 4-char room code (`chz2p-<CODE>`) and runs authoritative
+ *   30Hz CheeseMatch simulation via real-time fixed-timestep accumulator (zero wall-clock drift)
  */
 
-import { CheeseMatch, TICK_RATE } from './engine.js?v=7';
+import { CheeseMatch, DT } from './engine.js?v=8';
 
 const PEER_PREFIX = 'chz2p-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -41,13 +41,15 @@ export class P2PNetworkClient {
     this.onMessage = onMessage;
     this.peer = null;
     this.conn = null;
-    this.role = null; // 'host' | 'guest'
+    this.role = null; // 'host' | 'guest' | 'solo'
     this.roomCode = null;
 
     // Host authoritative state
     this.slots = [null, null]; // { name, ready }
     this.match = null;
     this.loopTimer = null;
+    this._lastTickTime = 0;
+    this._accum = 0;
     this.stats = { wins: [0, 0], bestDistance: 0, bestHolder: '', matchesPlayed: 0 };
 
     // Timers
@@ -73,11 +75,16 @@ export class P2PNetworkClient {
     this._sendPeer(msg);
   }
 
-  _cleanup() {
+  _stopLoop() {
     if (this.loopTimer) {
       clearInterval(this.loopTimer);
       this.loopTimer = null;
     }
+    this._accum = 0;
+  }
+
+  _cleanup() {
+    this._stopLoop();
     if (this.joinTimeout) {
       clearTimeout(this.joinTimeout);
       this.joinTimeout = null;
@@ -136,7 +143,6 @@ export class P2PNetworkClient {
     peer.on('connection', (conn) => {
       if (this.peer !== peer) return;
 
-      // Reject if room already has a 2nd player connected
       if (this.conn && this.conn.open) {
         conn.on('open', () => {
           conn.send({ type: 'error', message: 'このルームはすでに2人満員です' });
@@ -286,8 +292,8 @@ export class P2PNetworkClient {
     this.role = 'solo';
     this.roomCode = 'SOLO';
     this.slots = [
-      { name: cleanName(name, 'レッドチーズ'), ready: false },
-      { name: 'CPUチーズ', ready: false },
+      { name: cleanName(name, 'チーズ'), ready: false },
+      null,
     ];
     this._emitLocal({ type: 'joined', code: 'SOLO', slot: 0, solo: true });
     this._startHostMatch();
@@ -315,8 +321,18 @@ export class P2PNetworkClient {
 
   sendInput(input) {
     if (this.role === 'host' || this.role === 'solo') {
-      if (this.match && (this.match.phase === 'playing' || this.match.phase === 'last_spurt')) {
+      if (!this.match) return;
+      const ph = this.match.phase;
+      if (ph === 'wait_input' || ph === 'playing' || ph === 'last_spurt') {
+        const wasWaiting = ph === 'wait_input';
         this.match.applyInput(0, input);
+        // Zero-latency instant launch on first touch in Solo mode!
+        if (wasWaiting && this.match.phase === 'playing') {
+          this._lastTickTime = performance.now();
+          this._accum = 0;
+          const snap = this.match.step();
+          this._broadcast({ type: 'tick', d: snap });
+        }
       }
     } else if (this.role === 'guest') {
       this._sendPeer({ type: 'input', ...input });
@@ -406,10 +422,7 @@ export class P2PNetworkClient {
     if (this.slots[0]) this.slots[0].ready = false;
 
     if (this.match && this.match.phase !== 'finished') {
-      if (this.loopTimer) {
-        clearInterval(this.loopTimer);
-        this.loopTimer = null;
-      }
+      this._stopLoop();
       this.match = null;
       this._emitLocal({
         type: 'opponent_left',
@@ -431,87 +444,90 @@ export class P2PNetworkClient {
   }
 
   _startHostMatch() {
-    if (this.loopTimer) {
-      clearInterval(this.loopTimer);
-      this.loopTimer = null;
+    this._stopLoop();
+
+    const isSolo = this.role === 'solo';
+    if (isSolo) {
+      if (!this.slots[0]) return;
+      this.slots[0].ready = false;
+      this.match = new CheeseMatch(
+        [{ name: this.slots[0].name }],
+        { soloSingleCheese: true }
+      );
+    } else {
+      if (!this.slots[0] || !this.slots[1]) return;
+      this.slots[0].ready = false;
+      this.slots[1].ready = false;
+      this.match = new CheeseMatch([
+        { name: this.slots[0].name },
+        { name: this.slots[1].name },
+      ]);
     }
-    if (!this.slots[0] || !this.slots[1]) return;
-
-    this.slots[0].ready = false;
-    this.slots[1].ready = false;
-
-    this.match = new CheeseMatch([
-      { name: this.slots[0].name },
-      { name: this.slots[1].name },
-    ]);
 
     this._broadcast({
       type: 'match_start',
       snapshot: this.match.getSnapshot(),
     });
 
+    // Real-time fixed-timestep accumulator (exact 30Hz wall-clock timing, zero countdown drift!)
+    this._lastTickTime = performance.now();
+    this._accum = 0;
+
     this.loopTimer = setInterval(() => {
       if (!this.match) return;
-      if (this.role === 'solo') {
-        this._stepCpuAI();
+      const now = performance.now();
+      const rawDt = Math.min(0.1, Math.max(0, (now - this._lastTickTime) / 1000));
+      this._lastTickTime = now;
+
+      // In Solo wait_input, stay frozen cleanly until first touch/key launches the run
+      if (this.match.phase === 'wait_input') {
+        this._accum = 0;
+        return;
       }
-      const snap = this.match.step();
-      this._broadcast({ type: 'tick', d: snap });
+
+      this._accum += rawDt;
+      const mergedEvents = [];
+      let lastSnap = null;
+      let steps = 0;
+
+      while (this._accum >= DT && steps < 3) {
+        this._accum -= DT;
+        lastSnap = this.match.step();
+        if (lastSnap.e && lastSnap.e.length > 0) {
+          mergedEvents.push(...lastSnap.e);
+        }
+        steps += 1;
+        if (this.match.phase === 'finished') break;
+      }
+
+      if (!lastSnap) return;
+      lastSnap.e = mergedEvents;
+      this._broadcast({ type: 'tick', d: lastSnap });
 
       if (this.match.phase === 'finished') {
         const summary = this.match.getResultSummary();
-        this.stats.matchesPlayed += 1;
-        if (summary.winnerSlot === 0 || summary.winnerSlot === 1) {
-          this.stats.wins[summary.winnerSlot] += 1;
-        }
-        for (const pr of summary.players) {
-          if (pr.distance > this.stats.bestDistance) {
-            this.stats.bestDistance = pr.distance;
-            this.stats.bestHolder = pr.name;
+        if (!summary.solo) {
+          this.stats.matchesPlayed += 1;
+          if (summary.winnerSlot === 0 || summary.winnerSlot === 1) {
+            this.stats.wins[summary.winnerSlot] += 1;
+          }
+          for (const pr of summary.players) {
+            if (pr.distance > this.stats.bestDistance) {
+              this.stats.bestDistance = pr.distance;
+              this.stats.bestHolder = pr.name;
+            }
           }
         }
-        clearInterval(this.loopTimer);
-        this.loopTimer = null;
+        this._stopLoop();
         this._broadcast({
           type: 'match_result',
           summary,
           stats: this.stats,
         });
-        if (this.role !== 'solo') {
+        if (!summary.solo) {
           this._broadcast(this._buildRoomState());
         }
       }
-    }, Math.round(1000 / TICK_RATE));
-  }
-
-  _stepCpuAI() {
-    const m = this.match;
-    if (!m || (m.phase !== 'playing' && m.phase !== 'last_spurt')) return;
-    const cpu = m.players[1];
-    if (!cpu || !cpu.alive) return;
-
-    let dangerObs = null;
-    let bestDz = 999;
-    for (const o of m.obstacles) {
-      const dz = o.z - cpu.z;
-      if (dz > 0.8 && dz < 15.0 && Math.abs(o.x - cpu.x) < o.rx + 0.24) {
-        if (dz < bestDz) {
-          bestDz = dz;
-          dangerObs = o;
-        }
-      }
-    }
-
-    let desiredX = Math.sin(m.elapsed * 0.85 + 1.2) * 0.45;
-    let joyY = 0.25;
-    if (dangerObs) {
-      const goRight = dangerObs.x < 0.05;
-      desiredX = goRight
-        ? Math.min(0.84, dangerObs.x + dangerObs.rx + 0.28)
-        : Math.max(-0.84, dangerObs.x - dangerObs.rx - 0.28);
-      joyY = 0.0;
-    }
-    const joyX = Math.max(-1, Math.min(1, (desiredX - cpu.x) * 3.4));
-    m.applyInput(1, { joyX, joyY });
+    }, 16);
   }
 }

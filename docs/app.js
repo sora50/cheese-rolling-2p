@@ -1,6 +1,6 @@
-import { HillRenderer } from './renderer.js?v=7';
-import { SoundEngine } from './audio.js?v=7';
-import { P2PNetworkClient } from './net.js?v=7';
+import { HillRenderer } from './renderer.js?v=8';
+import { SoundEngine } from './audio.js?v=8';
+import { P2PNetworkClient } from './net.js?v=8';
 
 const STORAGE_KEY = 'cheese_rolling_records_v1';
 
@@ -50,6 +50,7 @@ class CheeseRollingApp {
     this.snapReceivedAt = 0;
     this.hudBannerTimer = 0;
     this.swipeHintTimer = 0;
+    this.hasTouchedInMatch = false;
 
     // Floating Virtual Joystick state (Runaway Cheese #joy + #knob!)
     this.joyActive = false;
@@ -123,12 +124,14 @@ class CheeseRollingApp {
       spectateText: $('spectate-text'),
       dangerVignette: $('danger-vignette'),
       centerBanner: $('center-banner'),
+      startPrompt: $('start-prompt'),
       swipeHint: $('swipe-hint'),
       joy: $('joy'),
       knob: $('knob'),
       resultCrown: $('result-crown'),
       resultBigDist: $('result-big-dist'),
       resultSub: $('result-sub'),
+      resultPlayers: $('result-players'),
       resCards: [$('res-card-0'), $('res-card-1')],
       resNames: [$('res-name-0'), $('res-name-1')],
       resDists: [$('res-dist-0'), $('res-dist-1')],
@@ -195,7 +198,11 @@ class CheeseRollingApp {
     const onMuteClick = () => {
       this.sound.toggleMute();
       this._updateMuteIcons();
-      if (!this.sound.muted && this.mode === 'playing' && this.currSnap?.ph !== 'countdown') {
+      if (
+        !this.sound.muted &&
+        this.mode === 'playing' &&
+        (this.currSnap?.ph === 'playing' || this.currSnap?.ph === 'last_spurt')
+      ) {
         this.sound.startBgm(this.currSnap?.ph === 'last_spurt');
       }
     };
@@ -275,6 +282,8 @@ class CheeseRollingApp {
     this.el.hud.hidden = mode !== 'playing';
     if (mode !== 'playing') {
       this._hideJoystick();
+      this.el.startPrompt.hidden = true;
+      this.el.swipeHint.hidden = true;
     }
     if (mode !== 'result') {
       this.el.screenResult.hidden = true;
@@ -371,14 +380,40 @@ class CheeseRollingApp {
       this.currSnap = msg.snapshot;
       this.snapReceivedAt = performance.now();
       this.renderer.resetTrails();
-      this.swipeHintTimer = 3.8;
-      this.el.screenResult.hidden = true;
-      this.el.spectateBanner.hidden = true;
+      this._hideJoystick();
+      this.keys.clear();
+      this.hasTouchedInMatch = false;
+      this.hudBannerTimer = 0;
+
+      // Full immediate HUD reset so ZERO stale numbers from the previous run ever flash!
+      const soloMode = Boolean(msg.snapshot.so) || this.isSolo;
+      this.el.hudDistance.textContent = '0 m';
+      this.el.hudRival.hidden = soloMode;
+      this.el.hudRival.textContent = '相手 同距離';
       this.el.hudPhasePill.hidden = true;
+      this.el.spectateBanner.hidden = true;
       this.el.dangerVignette.classList.remove('warn');
+      this.el.centerBanner.hidden = true;
+      this.el.screenResult.hidden = true;
+
       this._setScreen('playing');
-      this._showCenterBanner('3', false, 0.8);
-      this.sound.playCountdown(3);
+
+      if (msg.snapshot.ph === 'wait_input') {
+        // Pure Solo instant-start mode (matches Runaway Cheese!): first touch launches right away
+        this.swipeHintTimer = 0;
+        this.el.swipeHint.hidden = true;
+        this.el.startPrompt.hidden = false;
+      } else {
+        // Online 2P synchronized countdown
+        this.swipeHintTimer = 3.5;
+        this.el.startPrompt.hidden = true;
+        this.el.swipeHint.hidden = true;
+        const firstCount = Math.max(1, msg.snapshot.cd || 3);
+        this.el.centerBanner.textContent = String(firstCount);
+        this.el.centerBanner.className = 'center-banner';
+        this.el.centerBanner.hidden = false;
+        this.sound.playCountdown(firstCount);
+      }
       return;
     }
 
@@ -464,59 +499,67 @@ class CheeseRollingApp {
 
     for (const ev of snap.e) {
       if (ev.type === 'countdown') {
-        this._showCenterBanner(String(ev.count), false, 0.8);
         this.sound.playCountdown(ev.count);
       } else if (ev.type === 'go') {
-        this._showCenterBanner('GO!!', false, 0.7);
+        this.el.startPrompt.hidden = true;
         this.sound.playGo();
         this.sound.startBgm(false);
+        if (!snap.so && !this.isSolo) {
+          this._showCenterBanner('GO!!', false, 0.65);
+        }
       } else if (ev.type === 'humans_released') {
         const focus = snap.p[this.mySlot] || snap.p[0];
-        this.renderer.spawnPopup('追っ手スタート!!', focus.x, focus.z + 2.5, '#ffd23f', 1.05);
+        if (focus) {
+          this.renderer.spawnPopup('追っ手スタート!!', focus.x, focus.z + 2.2, '#ffd23f', 1.0);
+        }
       } else if (ev.type === 'chaser_added') {
         const focus = snap.p[this.mySlot] || snap.p[0];
-        this.renderer.spawnPopup(`${ev.milestone}m! 追っ手+1人`, focus.x, focus.z + 4, '#ffd23f', 1.1);
+        if (focus) {
+          this.renderer.spawnPopup(`${ev.milestone}m! 追っ手+1人`, focus.x, focus.z + 3.8, '#ffd23f', 1.08);
+        }
+      } else if (ev.type === 'human_dive') {
+        this.renderer.spawnBurst(ev.x, ev.z, 0.25, '#cde8a0', 4, 1.0);
       } else if (ev.type === 'cheese_hit') {
-        this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#cbd5e1', 10, 1.8);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#cbd5e1', 7, 1.5);
         if (ev.slot === this.mySlot) {
-          this.renderer.triggerShake(8, 0.22);
+          this.renderer.triggerShake(7, 0.20);
           this.sound.playRockHit();
         }
       } else if (ev.type === 'cheese_bounce') {
-        this.renderer.spawnBurst(ev.x, ev.z, 0.45, '#fef08a', 10, 1.8);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.45, '#fef08a', 7, 1.5);
         if (ev.slot === this.mySlot) {
           this.sound.playHayBounce();
         }
       } else if (ev.type === 'cheese_bush') {
-        this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#efc72c', 9, 1.4);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#efc72c', 6, 1.2);
         if (ev.slot === this.mySlot) {
           this.sound.playMud();
         }
       } else if (ev.type === 'cheese_mud') {
-        this.renderer.spawnBurst(ev.x, ev.z, 0.15, '#7c4d2b', 12, 1.4);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.15, '#7c4d2b', 8, 1.2);
         if (ev.slot === this.mySlot) {
           this.sound.playMud();
         }
       } else if (ev.type === 'cheese_bump') {
-        this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#ffd23f', 12, 2.0);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#ffd23f', 8, 1.6);
         this.renderer.triggerShake(6, 0.16);
         this.renderer.spawnPopup('ドンッ!', ev.x, ev.z, '#fb923c', 1.05);
         this.sound.playCheeseBump();
       } else if (ev.type === 'human_crash') {
-        this.renderer.spawnBurst(ev.x, ev.z, 0.65, '#ffffff', 10, 2.0);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.65, '#e2e8f0', 7, 1.6);
         if (ev.blockerSlot === this.mySlot) {
           this.renderer.spawnPopup('BLOCK!', ev.x, ev.z, '#4ade80', 1.1);
           this.sound.playHumanBlock();
         }
       } else if (ev.type === 'human_domino') {
-        this.renderer.spawnBurst(ev.x, ev.z, 0.75, '#ffd23f', 12, 2.2);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.75, '#ffd23f', 9, 1.8);
         if (ev.blockerSlot === this.mySlot) {
           this.renderer.triggerShake(5, 0.14);
           this.renderer.spawnPopup('DOMINO!!', ev.x, ev.z, '#ffd23f', 1.18);
           this.sound.playHumanBlock();
         }
       } else if (ev.type === 'player_caught') {
-        this.renderer.triggerShake(11, 0.3);
+        this.renderer.triggerShake(10, 0.28);
         this.sound.playCaught();
         if (ev.lastSpurt) {
           this.el.hudPhasePill.hidden = false;
@@ -528,6 +571,12 @@ class CheeseRollingApp {
             this.el.spectateBanner.hidden = false;
             this.el.spectateText.textContent = `観戦中 — あなたの記録 ${Math.round(ev.distance)} m`;
           }
+        } else {
+          // Final capture -> clear joystick & danger glow for the 0.95s close-up celebration zoom!
+          this._hideJoystick();
+          this.el.dangerVignette.classList.remove('warn');
+          this.el.swipeHint.hidden = true;
+          this.el.startPrompt.hidden = true;
         }
       }
     }
@@ -539,11 +588,10 @@ class CheeseRollingApp {
     this.el.hud.hidden = true;
     this.el.screenResult.hidden = false;
     this.el.btnRematch.textContent = 'もう一回';
-    this.el.btnBackLobby.textContent = this.isSolo ? 'ホームへ戻る' : 'ロビーへ戻る';
+    this.el.btnBackLobby.textContent = summary.solo || this.isSolo ? 'ホームへ戻る' : 'ロビーへ戻る';
 
-    const myWon = summary.winnerSlot === this.mySlot;
-    const winner = summary.players[summary.winnerSlot];
-    const me = summary.players[this.mySlot];
+    const isSolo = Boolean(summary.solo) || this.isSolo;
+    const me = summary.players[this.mySlot] || summary.players[0];
 
     let isNewBest = false;
     if (me) {
@@ -551,10 +599,13 @@ class CheeseRollingApp {
         this.records.bestDistance = me.distance;
         isNewBest = true;
       }
-      if (myWon) this.records.wins += 1;
-      else this.records.losses += 1;
       if (me.blocks > this.records.maxBlocks) {
         this.records.maxBlocks = me.blocks;
+      }
+      if (!isSolo) {
+        const myWon = summary.winnerSlot === this.mySlot;
+        if (myWon) this.records.wins += 1;
+        else this.records.losses += 1;
       }
       saveRecords(this.records);
       this._renderPersonalStats();
@@ -563,23 +614,51 @@ class CheeseRollingApp {
     this.el.resultBigDist.textContent = `${Math.round(me ? me.distance : 0)} m`;
     this.el.newRecordBadge.hidden = !isNewBest;
 
+    if (isSolo) {
+      // Clean Runaway Cheese single-cheese result dialog!
+      this.el.resultPlayers.hidden = true;
+      this.el.resRoomRow.hidden = true;
+      if (isNewBest && me && me.distance >= 10) {
+        this.sound.playVictory();
+        this.el.resultCrown.textContent = '🏆 自己ベスト更新！';
+      } else {
+        this.el.resultCrown.textContent = '🧀 記録';
+      }
+      this.el.resultSub.textContent =
+        me && me.blocks > 0
+          ? `追っ手ブロック ${me.blocks} 回！ナイス誘導！`
+          : '障害物の裏に追っ手を誘導して距離を伸ばそう！';
+      return;
+    }
+
+    // Online 2-player competitive summary
+    this.el.resultPlayers.hidden = false;
+    const myWon = summary.winnerSlot === this.mySlot;
+    const winner = summary.players[summary.winnerSlot];
+    const rival = summary.players[1 - this.mySlot];
+
     if (myWon) {
       this.sound.playVictory();
       this.el.resultCrown.textContent = '🏆 あなたの勝ち！';
-      this.el.resultSub.textContent = '最後まで見事に逃げ切った！';
+      const margin = Math.max(0, Math.round((me?.distance || 0) - (rival?.distance || 0)));
+      this.el.resultSub.textContent =
+        margin > 0
+          ? `ライバルより +${margin}m 先まで逃げ切って勝利！`
+          : 'ライバルより長く逃げ切って勝利！';
     } else {
-      this.el.resultCrown.textContent = `🧀 ${winner.name} の勝ち`;
+      this.el.resultCrown.textContent = `🧀 ${winner ? winner.name : '相手'} の勝ち`;
       this.el.resultSub.textContent = '障害物をうまく使って追っ手を転ばせよう！';
     }
 
     summary.players.forEach((p, idx) => {
+      if (!this.el.resCards[idx]) return;
       this.el.resCards[idx].classList.toggle('winner', p.won);
       this.el.resNames[idx].textContent = p.name + (idx === this.mySlot ? ' (あなた)' : '');
       this.el.resDists[idx].textContent = `${Math.round(p.distance)} m`;
       this.el.resMetas[idx].textContent = `ブロック ${p.blocks} / 体当たり ${p.bumps}`;
     });
 
-    if (stats && !this.isSolo) {
+    if (stats) {
       this.el.resRoomRow.hidden = false;
       this.el.resH2H.textContent = `${stats.wins[0]}勝 - ${stats.wins[1]}勝`;
       this.el.resRoomBest.textContent = `${Math.round(stats.bestDistance)} m`;
@@ -607,11 +686,22 @@ class CheeseRollingApp {
     if (this.el?.joy) this.el.joy.hidden = true;
   }
 
+  _onFirstActionInMatch() {
+    this.hasTouchedInMatch = true;
+    this.swipeHintTimer = 0;
+    this.el.swipeHint.hidden = true;
+    this.el.startPrompt.hidden = true;
+    if (this.currSnap && this.currSnap.ph === 'wait_input') {
+      this.net.sendInput({ start: true, joyX: this.joyX, joyY: this.joyY });
+    }
+  }
+
   _setupJoystickControls() {
     const canvas = this.el.canvas;
 
     const onStart = (x, y, id) => {
       if (this.mode !== 'playing') return;
+      if (this.currSnap && (this.currSnap.ph === 'capturing' || this.currSnap.ph === 'finished')) return;
       this.sound.unlock();
       this.joyActive = true;
       this.joyTouchId = id;
@@ -620,6 +710,7 @@ class CheeseRollingApp {
       this.joyX = 0;
       this.joyY = 0;
       this._showJoystick(x, y);
+      this._onFirstActionInMatch();
     };
 
     const onMove = (x, y) => {
@@ -684,13 +775,18 @@ class CheeseRollingApp {
       if (this.joyTouchId === 'mouse') onEnd();
     });
 
-    // Keyboard support (Arrow keys / WASD)
+    // Keyboard support (Arrow keys / WASD / Space)
     window.addEventListener('keydown', (e) => {
       if (this.mode !== 'playing') return;
-      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+      const lower = e.key.toLowerCase();
+      if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(lower)) {
         e.preventDefault();
       }
-      this.keys.add(e.key.toLowerCase());
+      if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's', ' '].includes(lower)) {
+        this.sound.unlock();
+        this.keys.add(lower);
+        this._onFirstActionInMatch();
+      }
     });
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.key.toLowerCase());
@@ -699,9 +795,9 @@ class CheeseRollingApp {
 
   _buildInterpolatedState(now) {
     if (!this.currSnap) return null;
-    if (!this.prevSnap) return this.currSnap;
+    if (!this.prevSnap || this.currSnap.ph === 'wait_input') return this.currSnap;
 
-    const alpha = Math.min(1.2, Math.max(0, (now - this.snapReceivedAt) / (1000 / 30)));
+    const alpha = Math.min(1.0, Math.max(0, (now - this.snapReceivedAt) / (1000 / 30)));
     const a = this.prevSnap;
     const b = this.currSnap;
 
@@ -734,19 +830,26 @@ class CheeseRollingApp {
 
   _updateHud(state, focusSlot, dt) {
     const me = state.p[this.mySlot] || state.p[0];
-    const rival = state.p[1 - this.mySlot];
+    const rival = state.p.length === 2 ? state.p[1 - this.mySlot] : null;
     const focus = state.p[focusSlot] || me;
 
     this.el.hudDistance.textContent = `${Math.floor(focus.z)} m`;
 
-    if (rival) {
+    if (rival && !state.so) {
+      this.el.hudRival.hidden = false;
       if (!rival.al) {
         this.el.hudRival.textContent = `相手捕獲 (${Math.floor(rival.cz)}m)`;
       } else {
-        const diff = rival.z - me.z;
-        const sign = diff >= 0 ? '+' : '';
-        this.el.hudRival.textContent = `相手 ${sign}${Math.round(diff)}m`;
+        const diff = Math.round(rival.z - me.z);
+        if (diff === 0) {
+          this.el.hudRival.textContent = '相手 同距離';
+        } else {
+          const sign = diff > 0 ? '+' : '';
+          this.el.hudRival.textContent = `相手 ${sign}${diff}m`;
+        }
       }
+    } else {
+      this.el.hudRival.hidden = true;
     }
 
     let closestGap = 999;
@@ -757,20 +860,31 @@ class CheeseRollingApp {
         if (gap > -0.5 && gap < closestGap) closestGap = gap;
       }
     }
-    const danger = focus.al && closestGap < 3.0 && state.ph !== 'countdown';
+    const danger = focus.al && closestGap < 3.0 && (state.ph === 'playing' || state.ph === 'last_spurt');
     this.el.dangerVignette.classList.toggle('warn', danger);
 
-    if (this.hudBannerTimer > 0) {
+    // Seamless countdown digit (zero blank gap frames between 3, 2, 1!)
+    if (state.ph === 'countdown') {
+      this.el.centerBanner.textContent = String(Math.max(1, state.cd || 1));
+      this.el.centerBanner.className = 'center-banner';
+      this.el.centerBanner.hidden = false;
+    } else if (this.hudBannerTimer > 0) {
       this.hudBannerTimer -= dt;
       if (this.hudBannerTimer <= 0) {
         this.el.centerBanner.hidden = true;
       }
+    } else {
+      this.el.centerBanner.hidden = true;
     }
 
-    if (this.swipeHintTimer > 0 && state.ph === 'playing') {
+    // Solo start prompt stays visible only while waiting for first touch
+    this.el.startPrompt.hidden = state.ph !== 'wait_input';
+
+    // 2P joystick hint dismisses immediately on first touch or after timer
+    if (!state.so && !this.hasTouchedInMatch && this.swipeHintTimer > 0 && state.ph === 'playing') {
       this.swipeHintTimer -= dt;
       this.el.swipeHint.hidden = this.swipeHintTimer <= 0;
-    } else if (state.ph !== 'playing') {
+    } else {
       this.el.swipeHint.hidden = true;
     }
   }
@@ -779,8 +893,13 @@ class CheeseRollingApp {
     const dt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
     this.lastFrameTime = now;
 
-    // Stream joystick or keyboard axes at ~30Hz
-    if (this.mode === 'playing' && now - this.lastInputSend >= 30) {
+    // Stream joystick or keyboard axes at ~30Hz while active
+    if (
+      this.mode === 'playing' &&
+      this.currSnap &&
+      (this.currSnap.ph === 'playing' || this.currSnap.ph === 'last_spurt') &&
+      now - this.lastInputSend >= 30
+    ) {
       let jx = this.joyX;
       let jy = this.joyY;
 
@@ -797,8 +916,8 @@ class CheeseRollingApp {
       this.lastInputSend = now;
     }
 
-    if (this.mode === 'playing' && this.currSnap) {
-      const interp = this._buildInterpolatedState(now);
+    if ((this.mode === 'playing' || this.mode === 'result') && this.currSnap) {
+      const interp = this.mode === 'playing' ? this._buildInterpolatedState(now) : this.currSnap;
       let focusSlot = this.mySlot >= 0 ? this.mySlot : 0;
       if (interp.p[focusSlot] && !interp.p[focusSlot].al) {
         const other = 1 - focusSlot;
@@ -807,17 +926,23 @@ class CheeseRollingApp {
         }
       }
 
-      if (interp.ph === 'playing' || interp.ph === 'last_spurt') {
+      // Soft translucent dust/grass puffs ONLY on hard carving turns or mud/bush (zero marble spam!)
+      if (this.mode === 'playing' && (interp.ph === 'playing' || interp.ph === 'last_spurt')) {
         for (const pl of interp.p) {
-          if (pl.al && pl.y < 0.08 && Math.random() < 0.28) {
-            const ptCol = pl.md ? '#7c4d2b' : pl.bs ? '#efc72c' : '#cde8a0';
-            this.renderer.spawnBurst(pl.x, pl.z - 0.3, 0.05, ptCol, 1, 0.45);
+          if (!pl.al || pl.y >= 0.08) continue;
+          if ((pl.md || pl.bs) && Math.random() < 0.16) {
+            const ptCol = pl.md ? '#7c4d2b' : '#efc72c';
+            this.renderer.spawnBurst(pl.x, pl.z - 0.3, 0.06, ptCol, 1, 0.45);
+          } else if (Math.abs(pl.tl) > 0.34 && Math.random() < 0.14) {
+            this.renderer.spawnBurst(pl.x, pl.z - 0.3, 0.05, '#cde8a0', 1, 0.4);
           }
         }
       }
 
       this.renderer.render(interp, focusSlot, dt);
-      this._updateHud(interp, focusSlot, dt);
+      if (this.mode === 'playing') {
+        this._updateHud(interp, focusSlot, dt);
+      }
     } else {
       this.renderer.renderIdle(dt);
     }
