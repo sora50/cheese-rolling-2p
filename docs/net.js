@@ -6,7 +6,7 @@
  * snapshots to Guest (2P) over a low-latency WebRTC DataChannel.
  */
 
-import { CheeseMatch, TICK_RATE } from './engine.js?v=4';
+import { CheeseMatch, TICK_RATE } from './engine.js?v=5';
 
 const PEER_PREFIX = 'chz2p-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -490,7 +490,6 @@ export class P2PNetworkClient {
     const cpu = m.players[1];
     if (!cpu || !cpu.alive) return;
 
-    // Look for nearest threatening fixed obstacle 1.2m..15m downhill
     let dangerObs = null;
     let bestDz = 999;
     for (const o of m.obstacles) {
@@ -503,17 +502,16 @@ export class P2PNetworkClient {
       }
     }
 
+    let desiredX = Math.sin(m.elapsed * 0.85 + 1.2) * 0.45;
+    let joyY = 0.25;
     if (dangerObs) {
-      // Steer toward whichever side of the obstacle has more open slope width
       const goRight = dangerObs.x < 0.05;
-      const safeX = goRight
+      desiredX = goRight
         ? Math.min(0.84, dangerObs.x + dangerObs.rx + 0.28)
         : Math.max(-0.84, dangerObs.x - dangerObs.rx - 0.28);
-      m.applyInput(1, { targetX: safeX });
-    } else {
-      // Gentle playful weaving down the slope
-      const weaveX = Math.sin(m.elapsed * 0.9 + 1.2) * 0.48;
-      m.applyInput(1, { targetX: weaveX });
+      joyY = 0.0;
     }
+    const joyX = Math.max(-1, Math.min(1, (desiredX - cpu.x) * 3.4));
+    m.applyInput(1, { joyX, joyY });
   }
 }

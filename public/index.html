@@ -6,49 +6,41 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="チーズ転がし" />
-  <meta name="theme-color" content="#2d7d46" />
-  <title>チーズ転がし — 2人対戦サバイバル</title>
+  <meta name="theme-color" content="#a9cdea" />
+  <title>転がりチーズ 2P — チーズ転がしサバイバル</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css" />
-  <script src="./vendor/peerjs.min.js"></script>
+  <link rel="stylesheet" href="./styles.css?v=5" />
+  <script src="./vendor/peerjs.min.js?v=5"></script>
 </head>
 <body>
   <div id="app">
-    <!-- Full-screen Three.js 3D Cooper's Hill Canvas + 2D FX Overlay -->
+    <!-- Full-screen Pastoral Three.js 3D Canvas + Minimal 2D FX Overlay -->
     <canvas id="game-canvas"></canvas>
     <canvas id="fx-canvas"></canvas>
 
-    <!-- HOME SCREEN -->
+    <!-- HOME SCREEN (Crystal-clear 3D hill visible behind minimalist UI!) -->
     <section id="screen-home" class="screen active">
       <div class="home-inner">
         <header class="hero">
-          <div class="hero-badge">COOPER'S HILL 2P SURVIVAL</div>
-          <h1 class="hero-title">
-            <span class="title-cheese">チーズ転がし</span>
-          </h1>
-          <p class="hero-sub">
-            人間に捕まるな！障害物へ誘導＆体当たりで<br />ライバルより遠くへ転がり落ちろ！
-          </p>
+          <h1 class="hero-title">転がりチーズ 2P</h1>
+          <p class="hero-sub">追っ手を振り切れ！2人対戦＆1人サバイバル</p>
         </header>
 
         <div class="card">
-          <label class="field-label" for="input-name">プレイヤー名（任意）</label>
           <input
             id="input-name"
             class="text-input"
             type="text"
             maxlength="12"
-            placeholder="例：チェダー太郎"
+            placeholder="プレイヤー名（任意）"
             autocomplete="off"
           />
 
-          <button id="btn-create" class="btn btn-primary btn-lg">
-            🧀 ルームを作って招待する
+          <button id="btn-create" class="btn btn-gold btn-lg">
+            🧀 2人対戦ルームを作る
           </button>
-
-          <div class="divider"><span>または招待コードで参加</span></div>
 
           <div class="join-row">
             <input
@@ -60,19 +52,19 @@
               autocomplete="off"
               autocapitalize="characters"
             />
-            <button id="btn-join" class="btn btn-secondary">参加</button>
+            <button id="btn-join" class="btn btn-forest">参加</button>
           </div>
           <p id="home-error" class="error-msg" role="alert" hidden></p>
 
-          <button id="btn-solo" class="btn btn-outline btn-lg" style="margin-top: 12px; height: 46px; font-size: 15px;">
-            🏃 1人で試す（vs CPU）
+          <button id="btn-solo" class="btn btn-outline btn-md">
+            🏃 1人で走る（vs CPU）
           </button>
         </div>
 
         <div class="stats-strip">
           <div class="stat-pill">
             <span class="stat-label">自己ベスト</span>
-            <strong id="stat-best">0.0 m</strong>
+            <strong id="stat-best">0 m</strong>
           </div>
           <div class="stat-pill">
             <span class="stat-label">対戦成績</span>
@@ -84,40 +76,26 @@
           </div>
         </div>
 
-        <div class="guide-card">
-          <div class="guide-title">操作は指1本で直感スワイプ！</div>
-          <div class="guide-grid">
-            <div class="guide-item">
-              <span class="guide-icon">👈👉</span>
-              <span>指の横位置へ<br />物理加速で追従</span>
-            </div>
-            <div class="guide-item">
-              <span class="guide-icon">👆👇</span>
-              <span>上でちょい加速<br />下でちょい減速</span>
-            </div>
-            <div class="guide-item">
-              <span class="guide-icon">🪨💥</span>
-              <span>障害物へ誘導し<br />人間をドミノ転倒</span>
-            </div>
-          </div>
-        </div>
+        <p class="home-tip">
+          画面に指を置くとジョイスティックが出ます（左右移動・上加速・下ブレーキ）
+        </p>
       </div>
     </section>
 
     <!-- LOBBY SCREEN -->
-    <section id="screen-lobby" class="screen">
+    <section id="screen-lobby" class="screen screen-dim">
       <div class="lobby-inner">
         <div class="lobby-top">
-          <button id="btn-leave" class="btn-ghost">← 戻る</button>
+          <button id="btn-leave" class="btn-circle-txt">← 戻る</button>
           <span class="lobby-pill">2人対戦ルーム</span>
-          <button id="btn-lobby-mute" class="btn-icon" aria-label="サウンド切替">🔊</button>
+          <button id="btn-lobby-mute" class="btn-circle" aria-label="サウンド切替">🔊</button>
         </div>
 
         <div class="card room-code-card">
           <div class="code-caption">ルームコード</div>
           <div id="lobby-code" class="room-code-big">----</div>
           <div class="share-row">
-            <button id="btn-share" class="btn btn-accent">📤 招待URLを送る</button>
+            <button id="btn-share" class="btn btn-forest flex-1">📤 招待URLを送る</button>
             <button id="btn-copy" class="btn btn-outline">🔗 コピー</button>
           </div>
           <p id="copy-feedback" class="copy-feedback" aria-live="polite"></p>
@@ -141,97 +119,89 @@
 
         <div id="room-session-stats" class="room-stats-bar" hidden>
           <span>ルーム通算 <strong id="room-h2h">0勝 - 0勝</strong></span>
-          <span>ルーム最高 <strong id="room-best">0.0 m</strong></span>
+          <span>ルーム最高 <strong id="room-best">0 m</strong></span>
         </div>
 
         <div class="lobby-footer">
           <p id="lobby-hint" class="lobby-hint">招待URLをもう1台のiPhoneで開くと参加できます</p>
-          <button id="btn-ready" class="btn btn-primary btn-lg" disabled>
+          <button id="btn-ready" class="btn btn-gold btn-lg" disabled>
             相手を待っています...
           </button>
         </div>
       </div>
     </section>
 
-    <!-- IN-GAME HUD -->
+    <!-- ULTRA-MINIMAL RUNAWAY CHEESE IN-GAME HUD -->
     <div id="hud" class="hud" hidden>
       <div class="hud-top">
-        <div class="hud-distance-box">
-          <div id="hud-distance" class="hud-distance">0.0<span class="unit">m</span></div>
-          <div id="hud-speed" class="hud-speed">52 km/h</div>
+        <div class="hud-left">
+          <button id="btn-hud-mute" class="btn-circle" aria-label="サウンド切替">🔊</button>
         </div>
 
         <div class="hud-center">
-          <div id="hud-rival" class="hud-rival-pill">ライバル 0m</div>
+          <div id="hud-distance" class="hud-distance">0 m</div>
           <div id="hud-phase-pill" class="hud-phase-pill" hidden>🔥 LAST SPURT</div>
         </div>
 
         <div class="hud-right">
-          <div id="hud-blocks" class="hud-block-pill">💥 0</div>
-          <button id="btn-hud-mute" class="btn-icon btn-icon-sm" aria-label="サウンド切替">🔊</button>
+          <div id="hud-rival" class="hud-rival-pill">ライバル 0m</div>
         </div>
       </div>
 
       <!-- Spectating banner when caught first -->
       <div id="spectate-banner" class="spectate-banner" hidden>
         <span class="spectate-dot"></span>
-        <span id="spectate-text">観戦中 — あなたの記録 0.0m</span>
+        <span id="spectate-text">観戦中 — あなたの記録 0 m</span>
       </div>
 
-      <!-- Subtle Speed Trim Indicator on right edge -->
-      <div id="trim-indicator" class="trim-indicator">
-        <span id="trim-up" class="trim-arrow">▲</span>
-        <span id="trim-mid" class="trim-dot active"></span>
-        <span id="trim-down" class="trim-arrow">▼</span>
-      </div>
-
-      <!-- Danger vignette & human proximity alert -->
+      <!-- Danger edge vignette when human is diving right behind -->
       <div id="danger-vignette" class="danger-vignette"></div>
-      <div id="danger-alert" class="danger-alert" hidden>⚠️ 人間接近！</div>
 
-      <!-- Center Big Countdown / Event Callout -->
+      <!-- Center Countdown / Event Callout -->
       <div id="center-banner" class="center-banner" hidden></div>
 
-      <!-- Brief swipe hint on first 4 seconds -->
+      <!-- Brief joystick hint on first 3 seconds -->
       <div id="swipe-hint" class="swipe-hint" hidden>
-        ◀▶ 左右で移動 ・ ▲▼ で微加速／微減速
+        指を置いてジョイスティック操作（左右移動・上下加減速）
+      </div>
+
+      <!-- Floating Virtual Joystick (Runaway Cheese #joy + #knob!) -->
+      <div id="joy" class="joy" hidden>
+        <div id="knob" class="knob"></div>
       </div>
     </div>
 
-    <!-- RESULT OVERLAY -->
+    <!-- RESULT DIALOG (Runaway Cheese Dark Forest Green Modal!) -->
     <div id="screen-result" class="modal-backdrop" hidden>
       <div class="result-card">
-        <div id="result-crown" class="result-crown">🏆</div>
-        <h2 id="result-headline" class="result-headline">あなたの勝ち！</h2>
-        <p id="result-sub" class="result-sub">見事最後まで逃げ切った！</p>
+        <div id="result-crown" class="result-badge-top">🏆 勝利！</div>
+        <div id="result-big-dist" class="result-big-dist">0 m</div>
+        <div id="new-record-badge" class="new-record-badge" hidden>新記録！</div>
+        <p id="result-sub" class="result-sub">最後まで逃げ切った！</p>
 
         <div class="result-players">
           <div id="res-card-0" class="res-player res-red">
             <div class="res-tag">1P</div>
             <div id="res-name-0" class="res-name">レッド</div>
-            <div id="res-dist-0" class="res-dist">0.0 m</div>
+            <div id="res-dist-0" class="res-dist">0 m</div>
             <div id="res-meta-0" class="res-meta">ブロック 0 / 体当たり 0</div>
           </div>
           <div id="res-card-1" class="res-player res-blue">
             <div class="res-tag">2P</div>
             <div id="res-name-1" class="res-name">ブルー</div>
-            <div id="res-dist-1" class="res-dist">0.0 m</div>
+            <div id="res-dist-1" class="res-dist">0 m</div>
             <div id="res-meta-1" class="res-meta">ブロック 0 / 体当たり 0</div>
           </div>
         </div>
 
-        <div id="new-record-badge" class="new-record-badge" hidden>
-          ✨ 自己ベスト更新！ ✨
-        </div>
-
-        <div class="result-room-summary">
-          <span>ルーム通算: <strong id="res-h2h">0勝 - 0勝</strong></span>
-          <span>ルーム最高: <strong id="res-room-best">0.0 m</strong></span>
+        <div id="res-room-row" class="result-room-summary">
+          <span>通算 <strong id="res-h2h">0勝 - 0勝</strong></span>
+          <span>ルーム最高 <strong id="res-room-best">0 m</strong></span>
         </div>
 
         <div class="result-actions">
-          <button id="btn-rematch" class="btn btn-primary btn-lg">🔥 もう1回対戦する！</button>
-          <button id="btn-back-lobby" class="btn btn-outline">ロビーへ戻る</button>
+          <button id="btn-rematch" class="btn btn-gold btn-lg">もう一回</button>
+          <button id="btn-back-lobby" class="btn btn-dark-outline">ホームへ戻る</button>
         </div>
       </div>
     </div>
@@ -240,6 +210,6 @@
     <div id="toast" class="toast" hidden></div>
   </div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=5"></script>
 </body>
 </html>

@@ -1,78 +1,89 @@
 /**
- * Authoritative 2-Player Cooper's Hill Newtonian Physics Engine
+ * Authoritative 2-Player Cooper's Hill Cheese Rolling Physics Engine
+ * Inspired by Runaway Cheese (転がりチーズ) + 2P Competitive Survival
  *
- * World coordinates:
- * - x: normalized lateral position across hill width [-1.0, 1.0] (1.0 = WORLD_HALF_WIDTH meters)
- * - z: downhill distance along slope in meters (0 -> infinity)
- * - y: height perpendicular/above hill surface in meters (0 = rolling on grass)
+ * - Floating joystick input: joyX [-1..1] (lateral steer), joyY [-1..1] (+accel / -brake)
+ * - Newtonian slope physics: gravity g*sin(theta), rolling/bush/mud resistance, quadratic air drag
+ * - 6 fixed obstacles: rock, log, hay, bush (gorse), mud, bump
+ * - Air-immunity: airborne cheese (y > 0.72m) cannot be grabbed by chasers
+ * - Chasers: start with 5, +1 every 100m (up to 14), horizontal dive lunges when close,
+ *   non-overlapping circle collisions + DOMINO chain knockdowns
  */
 
 export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
 
-export const WORLD_HALF_WIDTH = 4.6; // 9.2m total slope width
+export const WORLD_HALF_WIDTH = 5.2; // 10.4m pastoral slope width between wooden fences
 export const HILL_HALF_WIDTH = 1.0;
 
-// Authentic compact Double Gloucester cheese wheel (~40% of previous giant size)
-export const CHEESE_RADIUS_M = 0.29;
-export const CHEESE_RADIUS_X = CHEESE_RADIUS_M / WORLD_HALF_WIDTH; // ~0.063
-export const CHEESE_RADIUS_Z = 0.34;
+// Thin authentic upright Double Gloucester wheel
+export const CHEESE_RADIUS_M = 0.34;
+export const CHEESE_RADIUS_X = CHEESE_RADIUS_M / WORLD_HALF_WIDTH;
+export const CHEESE_RADIUS_Z = 0.36;
 
-// Human physical collision footprint (~0.96m shoulder-to-shoulder diameter so they NEVER overlap)
-export const HUMAN_RADIUS_M = 0.48;
-export const HUMAN_RADIUS_X = HUMAN_RADIUS_M / WORLD_HALF_WIDTH; // ~0.104
+// Human physical footprint (~0.98m shoulder-to-shoulder diameter so they NEVER overlap)
+export const HUMAN_RADIUS_M = 0.49;
+export const HUMAN_RADIUS_X = HUMAN_RADIUS_M / WORLD_HALF_WIDTH;
 export const HUMAN_RADIUS_Z = 0.50;
 
-// Steep Cooper's Hill Newtonian slope constants
-const GRAVITY_SLOPE = 17.5;      // exhilarating steep-hill gravitational acceleration (m/s^2)
-const BASE_SLOPE_SIN = 0.43;     // ~25.5 deg steep Cooper's Hill slope
-const BASE_SLOPE_COS = 0.903;
-const ROLLING_MU_GRASS = 0.038;  // low rolling resistance on steep grass
-const ROLLING_MU_MUD = 0.46;     // heavy viscous drag in mud puddles
-const AIR_DRAG_COEFF = 0.0102;   // quadratic drag -> natural terminal speed ~26-29 m/s
-const AIR_GRAVITY_Y = 23.5;      // crisp vertical gravity for launches/bounces
+// Newtonian inclined-plane physics constants
+const GRAVITY_SLOPE = 15.8;
+const BASE_SLOPE_SIN = 0.38;
+const BASE_SLOPE_COS = 0.925;
+const ROLLING_MU_GRASS = 0.04;
+const ROLLING_MU_BUSH = 0.38;
+const ROLLING_MU_MUD = 0.46;
+const AIR_DRAG_COEFF = 0.0112;
+const AIR_GRAVITY_Y = 22.0;
 
-// Fixed immovable obstacle definitions
 export const OBSTACLE_DEFS = {
   rock: {
     type: 'rock',
     category: 'hard',
-    rx: 0.78 / WORLD_HALF_WIDTH,
-    rz: 0.82,
-    height: 1.0,
-    weight: 30,
-  },
-  stump: {
-    type: 'stump',
-    category: 'hard',
-    rx: 0.66 / WORLD_HALF_WIDTH,
-    rz: 0.72,
+    rx: 0.74 / WORLD_HALF_WIDTH,
+    rz: 0.76,
     height: 0.95,
-    weight: 26,
+    weight: 22,
+  },
+  log: {
+    type: 'log',
+    category: 'hard',
+    rx: 1.32 / WORLD_HALF_WIDTH, // horizontal fallen log lying across the slope!
+    rz: 0.48,
+    height: 0.62,
+    weight: 22,
   },
   hay: {
     type: 'hay',
     category: 'bounce',
-    rx: 0.80 / WORLD_HALF_WIDTH,
-    rz: 0.84,
-    height: 1.05,
-    weight: 22,
+    rx: 0.78 / WORLD_HALF_WIDTH,
+    rz: 0.80,
+    height: 1.02,
+    weight: 20,
+  },
+  bush: {
+    type: 'bush',
+    category: 'slow',
+    rx: 0.92 / WORLD_HALF_WIDTH,
+    rz: 0.92,
+    height: 0.75,
+    weight: 18,
+  },
+  mud: {
+    type: 'mud',
+    category: 'mud',
+    rx: 1.12 / WORLD_HALF_WIDTH,
+    rz: 1.32,
+    height: 0.08,
+    weight: 12,
   },
   bump: {
     type: 'bump',
     category: 'bounce',
     rx: 0.92 / WORLD_HALF_WIDTH,
     rz: 0.96,
-    height: 0.62,
-    weight: 14,
-  },
-  mud: {
-    type: 'mud',
-    category: 'mud',
-    rx: 1.08 / WORLD_HALF_WIDTH,
-    rz: 1.35,
-    height: 0.08,
-    weight: 20,
+    height: 0.58,
+    weight: 12,
   },
 };
 
@@ -80,24 +91,26 @@ const OBSTACLE_LIST = Object.values(OBSTACLE_DEFS);
 const TOTAL_WEIGHT = OBSTACLE_LIST.reduce((s, o) => s + o.weight, 0);
 
 const HUMAN_STYLES = [
-  { shirt: '#e63946', shorts: '#1d3557', skin: '#f5cba7', hair: '#4a2c11', hat: 'none' },
-  { shirt: '#f4a261', shorts: '#264653', skin: '#f0b27a', hair: '#2c1810', hat: 'headband' },
-  { shirt: '#2a9d8f', shorts: '#2b2d42', skin: '#fad7a0', hair: '#8d5524', hat: 'cap' },
-  { shirt: '#8338ec', shorts: '#1f2937', skin: '#f5cba7', hair: '#d4a373', hat: 'none' },
-  { shirt: '#ffbe0b', shorts: '#1d3557', skin: '#e0ac69', hair: '#1a1a1a', hat: 'headband' },
-  { shirt: '#ff006e', shorts: '#334155', skin: '#fad7a0', hair: '#6b3e26', hat: 'cap' },
-  { shirt: '#3a86ff', shorts: '#1e293b', skin: '#f5cba7', hair: '#3b2414', hat: 'none' },
+  { shirt: '#d93b3b', shorts: '#3b4252', skin: '#e8b88a', hair: '#7c4a21', hat: 'none' },
+  { shirt: '#2b6cb0', shorts: '#1e293b', skin: '#f5cfa0', hair: '#d4b46a', hat: 'none' },
+  { shirt: '#2f855a', shorts: '#3e2723', skin: '#f0c090', hair: '#5a3820', hat: 'none' },
+  { shirt: '#1f2937', shorts: '#334155', skin: '#f4c79c', hair: '#18181b', hat: 'none' },
+  { shirt: '#f8fafc', shorts: '#2b3a4a', skin: '#e6b180', hair: '#3b2414', hat: 'none' },
+  { shirt: '#e09f3e', shorts: '#264653', skin: '#f5cba7', hair: '#4a2c11', hat: 'cap' },
+  { shirt: '#8b5cf6', shorts: '#1e293b', skin: '#fad7a0', hair: '#2c1810', hat: 'headband' },
+  { shirt: '#ec4899', shorts: '#334155', skin: '#f0b27a', hair: '#6b3e26', hat: 'none' },
 ];
+
+const MAX_HUMANS = 14;
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }
 
-// Local slope steepness modulated gently by hill undulation + slight progression down the mountain
 function localSlopeSin(z) {
-  const undulSlope = -Math.cos(z * 0.042) * 0.048; // steeper going down crests, flatter in troughs
-  const deepSlopeBonus = clamp(z / 1200, 0, 1) * 0.14;
-  return clamp(BASE_SLOPE_SIN + undulSlope + deepSlopeBonus, 0.30, 0.62);
+  const undul = -Math.cos(z * 0.036) * 0.045;
+  const deepBonus = clamp(z / 1200, 0, 1) * 0.12;
+  return clamp(BASE_SLOPE_SIN + undul + deepBonus, 0.28, 0.56);
 }
 
 function pickObstacleType(rng) {
@@ -123,36 +136,38 @@ export class CheeseMatch {
     this.rng = createRng(this.seed);
 
     this.phase = 'countdown'; // countdown | playing | last_spurt | finished
-    this.countdownTimer = 3.0;
+    this.countdownTimer = 2.4; // crisp 3-2-1 start
     this.elapsed = 0;
     this.lastSpurtTime = 0;
     this.winnerSlot = null;
     this.loserSlot = null;
 
     this.nextObstacleId = 1;
-    this.generatedUntilZ = 22;
+    this.generatedUntilZ = 20;
     this.obstacles = [];
     this.events = [];
+    this.nextHumanId = 1;
+    this.lastReinforceMilestone = 0;
 
     this.players = [0, 1].map((slot) => {
       const info = playersInfo[slot] || {};
       return {
         slot,
         name: info.name || (slot === 0 ? 'レッドチーズ' : 'ブルーチーズ'),
-        x: slot === 0 ? -0.32 : 0.32,
-        vx: 0,           // normalized lateral velocity (units/s; * WORLD_HALF_WIDTH = m/s)
-        z: 0,            // meters rolled downhill
-        vz: 3.2,         // starts near rest & accelerates naturally under slope gravity!
+        x: slot === 0 ? -0.26 : 0.26,
+        vx: 0,
+        z: 0,
+        vz: 4.0,
         y: 0,
         vy: 0,
         spin: 0,
         tilt: 0,
-        // Finger X-target tracking + subtle speed trim
-        targetX: null,
-        speedTrim: 0,    // -1 (slight brake) .. 0 .. +1 (slight boost)
-        speedTrimTimer: 0,
+        // Floating Virtual Joystick state [-1..1]
+        joyX: 0,
+        joyY: 0,
         stunTimer: 0,
         mudTimer: 0,
+        bushTimer: 0,
         bumpCooldown: 0,
         alive: true,
         caughtAtZ: 0,
@@ -163,69 +178,66 @@ export class CheeseMatch {
       };
     });
 
-    // Spawn 7 chasing humans in a clean staggered non-overlapping formation behind the start line
-    // (clearly visible in the pulled-back uphill chase camera!)
-    const spawnLayout = [
-      { x: -0.68, z: -3.6 },
-      { x: -0.22, z: -4.2 },
-      { x: 0.24, z: -3.9 },
-      { x: 0.68, z: -4.5 },
-      { x: -0.46, z: -6.4 },
-      { x: 0.02, z: -6.8 },
-      { x: 0.48, z: -6.2 },
+    // Start with 5 well-spaced chasers behind the cheeses (matching Runaway Cheese!)
+    this.humans = [];
+    const initialPack = [
+      { x: -0.68, z: -4.1 },
+      { x: -0.34, z: -3.5 },
+      { x: 0.02, z: -4.4 },
+      { x: 0.36, z: -3.6 },
+      { x: 0.70, z: -4.3 },
     ];
+    for (let i = 0; i < initialPack.length; i++) {
+      this._spawnHuman(initialPack[i].x, initialPack[i].z, 3.6);
+    }
 
-    this.humans = HUMAN_STYLES.map((style, idx) => {
-      const sp = spawnLayout[idx];
-      return {
-        id: idx + 1,
-        x: sp.x,
-        vx: 0,
-        z: sp.z,
-        vz: 2.8, // accelerates under gravity right alongside cheeses!
-        y: 0,
-        vy: 0,
-        state: 'chasing', // chasing | tumbled | mudded | celebrating
-        stateTimer: 0,
-        tumbleRot: 0,
-        tumbleSpin: 0,
-        stridePhase: idx * 1.15,
-        targetSlot: idx % 2,
-        // Individual slight spread offset when far behind so they fan out instead of stacking
-        formationSpread: ((idx - 3) / 3) * 0.32,
-        maxLatAccel: 3.0 + (idx % 3) * 0.45, // physical turning inertia so tight weaves beat them
-        stridePower: 1.0 + (idx % 3 === 0 ? 0.07 : idx % 3 === 1 ? 0.02 : -0.04),
-        style,
-        lastHitObsId: -1,
-        lastTumbledBySlot: null,
-        dominoCooldown: 0,
-      };
+    this._generateObstaclesUpTo(185);
+  }
+
+  _spawnHuman(x, z, vz) {
+    const id = this.nextHumanId++;
+    const idx = id - 1;
+    const style = HUMAN_STYLES[idx % HUMAN_STYLES.length];
+    this.humans.push({
+      id,
+      x: clamp(x, -0.88, 0.88),
+      vx: 0,
+      z,
+      vz,
+      y: 0,
+      vy: 0,
+      state: 'chasing', // chasing | diving | recovery | tumbled | mudded | celebrating
+      stateTimer: 0,
+      diveCooldown: 1.0 + (idx % 3) * 0.4,
+      divePitch: 0,
+      tumbleRot: 0,
+      tumbleSpin: 0,
+      stridePhase: idx * 1.25,
+      targetSlot: idx % 2,
+      formationSpread: (((idx % 7) - 3) / 3) * 0.36,
+      maxLatAccel: 3.1 + (idx % 3) * 0.42,
+      stridePower: 1.0 + (idx % 3 === 0 ? 0.06 : idx % 3 === 1 ? 0.01 : -0.04),
+      bushTimer: 0,
+      style,
+      lastHitObsId: -1,
+      lastTumbledBySlot: null,
+      dominoCooldown: 0,
     });
-
-    this._generateObstaclesUpTo(180);
   }
 
   applyInput(slot, msg) {
     const p = this.players[slot];
     if (!p || !p.alive) return;
 
-    // Direct finger X-position tracking (primary iPhone control)
-    if (typeof msg.targetX === 'number' && Number.isFinite(msg.targetX)) {
-      p.targetX = clamp(msg.targetX, -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
-    } else if (msg.release === true) {
-      p.targetX = null;
+    if (typeof msg.joyX === 'number' && Number.isFinite(msg.joyX)) {
+      p.joyX = clamp(msg.joyX, -1, 1);
     }
-
-    // Optional keyboard/fallback steer nudge
-    if (typeof msg.steer === 'number' && Number.isFinite(msg.steer)) {
-      const base = p.targetX !== null ? p.targetX : p.x;
-      p.targetX = clamp(base + msg.steer * 0.35, -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
+    if (typeof msg.joyY === 'number' && Number.isFinite(msg.joyY)) {
+      p.joyY = clamp(msg.joyY, -1, 1);
     }
-
-    // Subtle up/down swipe forward acceleration / deceleration trim ("気持ち程度")
-    if (typeof msg.speedTrim === 'number' && Number.isFinite(msg.speedTrim)) {
-      p.speedTrim = clamp(msg.speedTrim, -1, 1);
-      p.speedTrimTimer = 2.6;
+    if (msg.release === true) {
+      p.joyX = 0;
+      p.joyY = 0;
     }
   }
 
@@ -235,17 +247,17 @@ export class CheeseMatch {
 
   _generateObstaclesUpTo(targetZ) {
     while (this.generatedUntilZ < targetZ) {
-      const progress = clamp(this.generatedUntilZ / 650, 0, 1);
-      const minGap = 9.2 - progress * 3.5;
-      const maxGap = 14.5 - progress * 4.8;
+      const progress = clamp(this.generatedUntilZ / 700, 0, 1);
+      const minGap = 9.0 - progress * 3.0;
+      const maxGap = 14.2 - progress * 4.2;
       const gap = minGap + this.rng() * (maxGap - minGap);
       this.generatedUntilZ += gap;
 
       const z = this.generatedUntilZ;
       let count = 1;
       const roll = this.rng();
-      if (roll < 0.38 + progress * 0.24) count = 2;
-      else if (progress > 0.4 && roll > 0.88) count = 3;
+      if (roll < 0.42 + progress * 0.22) count = 2;
+      else if (progress > 0.35 && roll > 0.86) count = 3;
 
       const placedXs = [];
       for (let i = 0; i < count; i++) {
@@ -253,8 +265,8 @@ export class CheeseMatch {
         let x = 0;
         let ok = false;
         for (let attempt = 0; attempt < 8; attempt++) {
-          x = (this.rng() * 2 - 1) * (HILL_HALF_WIDTH - def.rx - 0.06);
-          if (placedXs.every((px) => Math.abs(px - x) > 0.46)) {
+          x = (this.rng() * 2 - 1) * (HILL_HALF_WIDTH - def.rx - 0.05);
+          if (placedXs.every((px) => Math.abs(px - x) > def.rx + 0.34)) {
             ok = true;
             break;
           }
@@ -310,7 +322,20 @@ export class CheeseMatch {
       leadZ
     );
 
-    this._generateObstaclesUpTo(leadZ + 170);
+    // Every 100m, +1 new human chaser joins the chase! (Runaway Cheese rule!)
+    const milestone = Math.floor(leadZ / 100);
+    if (milestone > this.lastReinforceMilestone && this.humans.length < MAX_HUMANS) {
+      this.lastReinforceMilestone = milestone;
+      const spawnX = (this.rng() * 2 - 1) * 0.72;
+      const leadVz = Math.max(this.players[0].vz, this.players[1].vz);
+      this._spawnHuman(spawnX, minAliveZ - 7.8, leadVz * 0.92);
+      this._emit('chaser_added', {
+        total: this.humans.length,
+        milestone: milestone * 100,
+      });
+    }
+
+    this._generateObstaclesUpTo(leadZ + 175);
     const pruneZ = minAliveZ - 42;
     if (this.obstacles.length > 0 && this.obstacles[0].z < pruneZ) {
       this.obstacles = this.obstacles.filter((o) => o.z >= pruneZ);
@@ -320,77 +345,68 @@ export class CheeseMatch {
       if (obs.hitFlash > 0) obs.hitFlash = Math.max(0, obs.hitFlash - DT);
     }
 
-    // 1. Update Cheeses using Newtonian Inclined-Plane Physics
+    // 1. Update Cheeses (Newtonian slope physics + responsive floating joystick)
     for (const p of this.players) {
       if (!p.alive) continue;
 
       if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - DT);
       if (p.mudTimer > 0) p.mudTimer = Math.max(0, p.mudTimer - DT);
+      if (p.bushTimer > 0) p.bushTimer = Math.max(0, p.bushTimer - DT);
       if (p.bumpCooldown > 0) p.bumpCooldown = Math.max(0, p.bumpCooldown - DT);
-
-      if (p.speedTrimTimer > 0) {
-        p.speedTrimTimer = Math.max(0, p.speedTrimTimer - DT);
-        if (p.speedTrimTimer === 0) p.speedTrim = 0;
-      }
 
       const airborne = p.y > 0.08;
       const sinTheta = localSlopeSin(p.z);
 
-      // --- Forward Acceleration: Gravity - Rolling Resistance - Quadratic Air Drag + Subtle Trim ---
-      const gravityAccel = GRAVITY_SLOPE * sinTheta; // ~6.5 -> 9.4 m/s^2 downhill!
-      const mu = airborne ? 0.0 : (p.mudTimer > 0 ? ROLLING_MU_MUD : ROLLING_MU_GRASS);
-      const frictionAccel = mu * GRAVITY_SLOPE * BASE_SLOPE_COS;
+      // Forward Newtonian force balance: Gravity - Resistance - Air Drag + Joystick Up/Down Trim
+      const gravityAccel = GRAVITY_SLOPE * sinTheta;
+      let mu = ROLLING_MU_GRASS;
+      if (p.mudTimer > 0) mu = ROLLING_MU_MUD;
+      else if (p.bushTimer > 0) mu = ROLLING_MU_BUSH;
+      const frictionAccel = airborne ? 0 : mu * GRAVITY_SLOPE * BASE_SLOPE_COS;
       const dragAccel = AIR_DRAG_COEFF * p.vz * Math.abs(p.vz);
-      // Slight aerodynamic/weight-shift trim from up/down swipe ("気持ち程度")
-      const trimAccel = airborne ? 0 : (p.speedTrim > 0 ? p.speedTrim * 1.65 : p.speedTrim * 2.15);
 
-      // Carving sharply sideways slightly scrubs a tiny fraction of downhill energy (real physics!)
-      const carveDrag = airborne ? 0 : Math.abs(p.vx) * 0.25;
+      // Joystick Up = accelerate, Down = brake (cannot infinitely outrun chasers alone!)
+      const joyAccel = airborne
+        ? 0
+        : (p.joyY > 0 ? p.joyY * 2.1 : p.joyY * 4.4);
+      const carveDrag = airborne ? 0 : Math.abs(p.vx) * 0.22;
 
-      let az = gravityAccel - frictionAccel - dragAccel + trimAccel - carveDrag;
-      p.vz = Math.max(1.5, p.vz + az * DT);
+      const az = gravityAccel - frictionAccel - dragAccel + joyAccel - carveDrag;
+      p.vz = Math.max(1.8, p.vz + az * DT);
 
-      // --- Lateral Physics: High-Response Finger-X Target Spring-Damper Acceleration ---
-      const gripScale = p.stunTimer > 0 ? 0.35 : airborne ? 0.32 : p.mudTimer > 0 ? 0.62 : 1.0;
-      let ax = 0;
-      if (p.targetX !== null) {
-        const err = p.targetX - p.x;
-        // Critically-damped high-grip physical acceleration toward finger's X position!
-        const kp = 66.0 * gripScale;
-        const kd = 13.0 * gripScale;
-        ax = clamp(err * kp - p.vx * kd, -42.0 * gripScale, 42.0 * gripScale);
-      } else {
-        // Released finger: natural grass lateral rolling damping (preserves momentum & settles smoothly)
-        const latFriction = airborne ? 0.8 : (p.mudTimer > 0 ? 6.5 : 4.2);
-        ax = -p.vx * latFriction;
-      }
+      // Lateral Newtonian acceleration driven crisply by Floating Joystick joyX!
+      const grip = p.stunTimer > 0 ? 0.35 : airborne ? 0.28 : (p.mudTimer > 0 || p.bushTimer > 0) ? 0.62 : 1.0;
+      const desiredVx = p.joyX * 2.35; // normalized units/s (~12.2 m/s max sideways speed!)
+      const latGain = Math.abs(p.joyX) > 0.04 ? 13.5 * grip : 5.2 * grip;
+      const ax = clamp((desiredVx - p.vx) * latGain, -24.0 * grip, 24.0 * grip);
 
-      p.vx = clamp(p.vx + ax * DT, -5.8, 5.8);
+      p.vx = clamp(p.vx + ax * DT, -3.6, 3.6);
       p.x += p.vx * DT;
 
-      // Hill edge wooden fences: physical elastic bounce back inside slope
+      // Rustic wooden fences on edges bounce cheese cleanly back into play
       const maxX = HILL_HALF_WIDTH - CHEESE_RADIUS_X;
       if (p.x < -maxX) {
         p.x = -maxX;
-        p.vx = Math.abs(p.vx) * 0.58 + 0.35;
+        p.vx = Math.abs(p.vx) * 0.55 + 0.28;
       } else if (p.x > maxX) {
         p.x = maxX;
-        p.vx = -Math.abs(p.vx) * 0.58 - 0.35;
+        p.vx = -Math.abs(p.vx) * 0.55 - 0.28;
       }
 
-      // Advance downhill & compute true angular rolling spin (omega = v / r)
       p.z += p.vz * DT;
-      p.spin += (p.vz / CHEESE_RADIUS_M) * DT * 0.52;
-      p.tilt += (clamp(p.vx * 0.18, -0.45, 0.45) - p.tilt) * 0.28;
+      p.spin += (p.vz / CHEESE_RADIUS_M) * DT * 0.5;
+      // Thin cheese wheel leans smoothly into turns just like Runaway Cheese!
+      const targetTilt = clamp(p.vx * 0.24, -0.52, 0.52);
+      p.tilt += (targetTilt - p.tilt) * 0.26;
 
-      // Vertical projectile motion under real gravity + bounce restitution
+      // Vertical projectile motion under real gravity + turf bounce restitution
       if (p.y > 0 || p.vy !== 0) {
         p.vy -= AIR_GRAVITY_Y * DT;
         p.y += p.vy * DT;
         if (p.y <= 0) {
           p.y = 0;
           if (Math.abs(p.vy) > 2.6) {
-            p.vy = -p.vy * 0.34; // elastic cheese wheel bounce on turf!
+            p.vy = -p.vy * 0.36;
           } else {
             p.vy = 0;
           }
@@ -400,16 +416,16 @@ export class CheeseMatch {
       this._handleCheeseObstacles(p);
     }
 
-    // 2. Elastic Cheese-vs-Cheese Momentum Collision
+    // 2. Cheese-vs-Cheese Elastic Collision
     this._handleCheeseVsCheese();
 
-    // 3. Update Chasing Humans (Newtonian pursuit + fixed obstacles)
+    // 3. Chasing Humans (Newtonian pursuit + diving lunges + obstacles)
     this._updateHumans();
 
-    // 4. Human-vs-Human Collision Separation & Domino Chain Knockdowns!
+    // 4. Pairwise Human-vs-Human Collisions (no overlap + DOMINO knockdowns!)
     this._resolveHumanCollisions();
 
-    // 5. Check Captures
+    // 5. Check Captures (airborne cheese cannot be grabbed!)
     this._checkCaptures();
 
     return this.getSnapshot();
@@ -418,7 +434,6 @@ export class CheeseMatch {
   _handleCheeseObstacles(p) {
     for (const obs of this.obstacles) {
       const dz = obs.z - p.z;
-      // Track tight last-second weaves around obstacles for Lure Block credit
       if (dz < 0 && dz > -1.4) {
         const dx = Math.abs(p.x - obs.x);
         if (dx > obs.rx + CHEESE_RADIUS_X * 0.5 && dx < obs.rx + 0.38) {
@@ -433,36 +448,53 @@ export class CheeseMatch {
       const minDistX = obs.rx + CHEESE_RADIUS_X;
       if (Math.abs(dx) > minDistX) continue;
 
-      if (p.y > obs.height + 0.12) continue;
+      if (p.y > obs.height + 0.14) continue;
 
       obs.hitFlash = 0.25;
 
       if (obs.category === 'hard') {
-        // Real impact reflection: deflect laterally with restitution, scrub forward momentum, brief hop
+        // Rock or fallen wooden log: bounces cheese up into the air & slows it down!
         const nx = dx === 0 ? (this.rng() < 0.5 ? -1 : 1) : Math.sign(dx);
         const speedMag = Math.hypot(p.vx * WORLD_HALF_WIDTH, p.vz);
-        p.x = clamp(obs.x + nx * (minDistX + 0.025), -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
-        p.vx = clamp(nx * (1.55 + speedMag * 0.085), -4.2, 4.2);
-        p.vz = Math.max(3.2, p.vz * 0.44);
-        p.vy = Math.max(p.vy, 3.8 + speedMag * 0.14);
-        p.y = Math.max(p.y, 0.05);
-        p.stunTimer = 0.32;
+        if (obs.type === 'log') {
+          // Rolling into a horizontal log pops the cheese up over it while scrubbing speed!
+          p.vy = Math.max(p.vy, 7.6 + speedMag * 0.12);
+          p.y = Math.max(p.y, 0.12);
+          p.vz = Math.max(3.6, p.vz * 0.52);
+          p.vx = clamp(p.vx + nx * 0.75, -3.2, 3.2);
+        } else {
+          p.x = clamp(obs.x + nx * (minDistX + 0.02), -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
+          p.vx = clamp(nx * (1.35 + speedMag * 0.075), -3.5, 3.5);
+          p.vz = Math.max(3.2, p.vz * 0.46);
+          p.vy = Math.max(p.vy, 6.2 + speedMag * 0.14);
+          p.y = Math.max(p.y, 0.08);
+        }
+        p.stunTimer = 0.28;
         this._emit('cheese_hit', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
       } else if (obs.category === 'bounce') {
-        // Inclined ramp/hay launch: upward velocity scales physically with incoming downhill speed!
-        if (p.vy <= 2.0) {
+        // Hay bale or grassy bump: launches cheese high into the air (safe from grabs while high!)
+        if (p.vy <= 2.2) {
           const pushDir = dx === 0 ? (this.rng() < 0.5 ? -1 : 1) : Math.sign(dx);
-          const speedRatio = clamp(p.vz / 16, 0.65, 1.35);
-          p.vy = (obs.type === 'hay' ? 10.6 : 9.4) * speedRatio;
-          p.y = Math.max(p.y, 0.1);
-          p.vx = clamp(p.vx + pushDir * 0.9, -3.8, 3.8);
-          p.vz = Math.max(6.5, p.vz * 0.88);
+          const speedRatio = clamp(p.vz / 16, 0.7, 1.3);
+          p.vy = (obs.type === 'hay' ? 10.4 : 9.6) * speedRatio;
+          p.y = Math.max(p.y, 0.12);
+          p.vx = clamp(p.vx + pushDir * 0.65, -3.2, 3.2);
+          p.vz = Math.max(6.2, p.vz * (obs.type === 'hay' ? 0.74 : 0.90));
           this._emit('cheese_bounce', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
+        }
+      } else if (obs.category === 'slow') {
+        // Gorse bush: slows down cheese with rustling leaves!
+        if (p.y <= 0.4) {
+          const wasBushed = p.bushTimer > 0.35;
+          p.bushTimer = 0.75;
+          if (!wasBushed) {
+            this._emit('cheese_bush', { slot: p.slot, x: p.x, z: p.z });
+          }
         }
       } else if (obs.category === 'mud') {
         if (p.y <= 0.1) {
           const wasMudded = p.mudTimer > 0.5;
-          p.mudTimer = 1.1;
+          p.mudTimer = 1.05;
           if (!wasMudded) {
             this._emit('cheese_mud', { slot: p.slot, x: p.x, z: p.z });
           }
@@ -492,18 +524,16 @@ export class CheeseMatch {
       a.x = clamp(a.x - dir * overlap * 0.55, -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
       b.x = clamp(b.x + dir * overlap * 0.55, -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
 
-      // Conservation of lateral momentum (equal masses, restitution e = 0.88 + playful arcade pop)
       const va = a.vx;
       const vb = b.vx;
-      const e = 0.88;
       const rel = (va - vb) * dir;
-      const j = Math.max(1.35, rel * (1 + e) * 0.5 + 0.75);
+      const j = Math.max(1.25, rel * 0.94 + 0.65);
 
       const aAggressor = Math.abs(va) >= Math.abs(vb);
-      a.vx = clamp(va - dir * j, -4.5, 4.5);
-      b.vx = clamp(vb + dir * j, -4.5, 4.5);
-      a.vy = Math.max(a.vy, 2.5);
-      b.vy = Math.max(b.vy, 2.5);
+      a.vx = clamp(va - dir * j, -3.8, 3.8);
+      b.vx = clamp(vb + dir * j, -3.8, 3.8);
+      a.vy = Math.max(a.vy, 2.4);
+      b.vy = Math.max(b.vy, 2.4);
       a.bumpCooldown = 0.3;
       b.bumpCooldown = 0.3;
 
@@ -522,8 +552,7 @@ export class CheeseMatch {
     const alivePlayers = this.players.filter((p) => p.alive);
     if (alivePlayers.length === 0) return;
 
-    // Gentle pressure build over match duration + intense acceleration during Last Spurt
-    const timeDrive = clamp(this.elapsed / 90, 0, 1) * 1.1;
+    const timeDrive = clamp(this.elapsed / 85, 0, 1) * 1.15;
     const spurtDrive = this.phase === 'last_spurt'
       ? 2.2 + this.lastSpurtTime * 0.42
       : 0;
@@ -531,9 +560,10 @@ export class CheeseMatch {
     for (const h of this.humans) {
       if (h.state === 'celebrating') continue;
       if (h.dominoCooldown > 0) h.dominoCooldown = Math.max(0, h.dominoCooldown - DT);
+      if (h.diveCooldown > 0) h.diveCooldown = Math.max(0, h.diveCooldown - DT);
+      if (h.bushTimer > 0) h.bushTimer = Math.max(0, h.bushTimer - DT);
 
-      // Stride animation frequency scales physically with actual running speed!
-      h.stridePhase += DT * (h.state === 'chasing' ? clamp(h.vz * 0.82, 4, 22) : 5);
+      h.stridePhase += DT * (h.state === 'chasing' ? clamp(h.vz * 0.85, 4, 22) : 4);
 
       // Vertical projectile gravity
       if (h.y > 0 || h.vy !== 0) {
@@ -541,7 +571,12 @@ export class CheeseMatch {
         h.y += h.vy * DT;
         if (h.y <= 0) {
           h.y = 0;
-          if (Math.abs(h.vy) > 3.0) {
+          if (h.state === 'diving') {
+            // Missed dive -> belly-flop recovery slide!
+            h.state = 'recovery';
+            h.stateTimer = 0.85;
+            h.vy = 0;
+          } else if (Math.abs(h.vy) > 3.0) {
             h.vy = -h.vy * 0.32;
           } else {
             h.vy = 0;
@@ -549,14 +584,39 @@ export class CheeseMatch {
         }
       }
 
+      if (h.state === 'diving') {
+        // Horizontal lunge through the air reaching for the cheese!
+        h.stateTimer -= DT;
+        h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
+        h.z += h.vz * DT;
+        h.vz *= 0.985;
+        if (h.stateTimer <= 0 && h.y <= 0.05) {
+          h.state = 'recovery';
+          h.stateTimer = 0.8;
+        }
+        continue;
+      }
+
+      if (h.state === 'recovery') {
+        // Belly-flop skid after missing a dive!
+        h.stateTimer -= DT;
+        h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
+        h.vx *= 0.86;
+        h.z += h.vz * DT;
+        h.vz *= 0.88;
+        if (h.stateTimer <= 0) {
+          h.state = 'chasing';
+          h.diveCooldown = 1.9;
+        }
+        continue;
+      }
+
       if (h.state === 'tumbled' || h.state === 'mudded') {
         h.stateTimer -= DT;
         h.tumbleRot += h.tumbleSpin * DT;
-        // Real tumbling inertia & turf sliding friction
         h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
         h.vx *= h.y > 0.1 ? 0.99 : 0.91;
         h.z += h.vz * DT;
-        // Gravity still pulls tumbled humans slightly downhill while ground friction slows them
         h.vz = h.vz * (h.y > 0.1 ? 0.992 : 0.92) + (h.y <= 0.1 ? 0.4 * DT : 0);
 
         if (h.stateTimer <= 0 && h.y <= 0.05) {
@@ -569,7 +629,7 @@ export class CheeseMatch {
         continue;
       }
 
-      // Pick nearest alive cheese
+      // Select nearest alive cheese
       let target = alivePlayers[0];
       if (alivePlayers.length === 2) {
         const d0 = Math.abs(alivePlayers[0].z - h.z) + Math.abs(alivePlayers[0].x - h.x) * 4.2;
@@ -578,28 +638,50 @@ export class CheeseMatch {
       }
       h.targetSlot = target.slot;
 
-      // --- Newtonian Downhill Sprint Acceleration for Humans ---
-      const sinTheta = localSlopeSin(h.z);
       const distBehind = target.z - h.z;
+      const latGap = Math.abs(target.x - h.x);
 
-      // On clean unobstructed turf, cheese rolls slightly faster than humans until pressure ramps up;
-      // humans stay visibly in pursuit 4-8m behind and rapidly close in whenever cheese hits rocks/mud or enters Last Spurt!
-      let sprintThrust = (-0.85 + timeDrive * 1.45 + spurtDrive) * h.stridePower;
-      if (distBehind > 7.5) {
-        // Sprinting extra hard to stay right in the camera frame behind the cheeses!
-        sprintThrust += clamp((distBehind - 7.5) * 0.62, 0, 5.2);
+      // HORIZONTAL DIVE LUNGE when closing right behind a grounded cheese!
+      if (
+        this.elapsed > 1.8 &&
+        h.diveCooldown <= 0 &&
+        distBehind > 0.7 &&
+        distBehind < 3.1 &&
+        latGap < 0.24 &&
+        target.y < 0.75
+      ) {
+        h.state = 'diving';
+        h.stateTimer = 0.52;
+        h.diveCooldown = 2.4;
+        // Lunge slightly ahead toward cheese's current spot (if cheese swerves, human misses & belly-flops!)
+        h.vx = clamp((target.x - h.x) * 3.8, -2.1, 2.1);
+        h.vz = Math.max(h.vz, target.vz) + 3.6;
+        h.vy = 4.2;
+        h.y = 0.14;
+        this._emit('human_dive', { id: h.id, x: h.x, z: h.z });
+        continue;
+      }
+
+      // Newtonian downhill sprint physics for chasers
+      const sinTheta = localSlopeSin(h.z);
+      // Acceleration alone cannot shake the pack forever — slight natural pressure keeps chase tense!
+      let sprintThrust = (0.15 + timeDrive * 1.25 + spurtDrive) * h.stridePower;
+      if (h.bushTimer > 0) {
+        sprintThrust -= 5.8; // gorse bush slows down chasers too!
+      } else if (distBehind > 7.2) {
+        sprintThrust += clamp((distBehind - 7.2) * 0.58, 0, 5.4);
       } else if (distBehind < -0.8) {
         sprintThrust = -7.5;
       }
 
       const grav = GRAVITY_SLOPE * sinTheta;
-      const drag = AIR_DRAG_COEFF * 1.02 * h.vz * Math.abs(h.vz);
+      const drag = AIR_DRAG_COEFF * 1.03 * h.vz * Math.abs(h.vz);
       const az = grav + sprintThrust - drag;
-      h.vz = clamp(h.vz + az * DT, 2.0, 32.0);
+      h.vz = clamp(h.vz + az * DT, 2.0, 31.0);
       h.z += h.vz * DT;
 
-      // Lateral pursuit with real turning acceleration limit + formation spread when > 4m away
-      const spreadFactor = clamp((distBehind - 2.5) / 5.5, 0, 1);
+      // Spread out naturally behind cheese so pack looks wide & organic, tightening as they close in
+      const spreadFactor = clamp((distBehind - 2.2) / 5.0, 0, 1);
       const aimX = clamp(target.x + h.formationSpread * spreadFactor, -0.9, 0.9);
       const desiredVx = clamp((aimX - h.x) * 2.8, -1.9, 1.9);
       const dvx = desiredVx - h.vx;
@@ -619,26 +701,33 @@ export class CheeseMatch {
       const dx = h.x - obs.x;
       if (Math.abs(dx) > obs.rx + HUMAN_RADIUS_X) continue;
 
-      h.lastHitObsId = obs.id;
       obs.hitFlash = 0.3;
 
+      if (obs.category === 'slow') {
+        // Gorse bush slows chaser without knocking them flying
+        h.bushTimer = 0.85;
+        continue;
+      }
+
+      h.lastHitObsId = obs.id;
       const pushDir = dx === 0 ? (this.rng() < 0.5 ? -1 : 1) : Math.sign(dx);
-      const impactSpeed = clamp(h.vz / 16, 0.6, 1.4);
+      const impactSpeed = clamp(h.vz / 16, 0.65, 1.4);
 
       if (obs.category === 'hard') {
+        // Tripped over rock or wooden log!
         h.state = 'tumbled';
         h.stateTimer = 1.4;
-        h.vx = pushDir * (1.45 + this.rng() * 0.85) * impactSpeed;
-        h.vz = -2.2 * impactSpeed;
-        h.vy = (8.4 + this.rng() * 2.2) * impactSpeed;
+        h.vx = pushDir * (1.35 + this.rng() * 0.8) * impactSpeed;
+        h.vz = -1.8 * impactSpeed;
+        h.vy = (8.0 + this.rng() * 2.2) * impactSpeed;
         h.y = 0.15;
         h.tumbleSpin = pushDir * (11 + this.rng() * 5);
       } else if (obs.category === 'bounce') {
         h.state = 'tumbled';
         h.stateTimer = 1.5;
-        h.vx = pushDir * (1.1 + this.rng() * 0.75);
-        h.vz = 1.8 * impactSpeed;
-        h.vy = (13.0 + this.rng() * 2.2) * impactSpeed;
+        h.vx = pushDir * (1.05 + this.rng() * 0.75);
+        h.vz = 1.5 * impactSpeed;
+        h.vy = (12.4 + this.rng() * 2.2) * impactSpeed;
         h.y = 0.2;
         h.tumbleSpin = pushDir * (14 + this.rng() * 5);
       } else if (obs.category === 'mud') {
@@ -651,7 +740,6 @@ export class CheeseMatch {
         h.tumbleSpin = pushDir * 4.5;
       }
 
-      // Credit player who lured human into obstacle
       let blockerSlot = null;
       for (const p of this.players) {
         if (!p.alive) continue;
@@ -684,62 +772,54 @@ export class CheeseMatch {
     }
   }
 
-  /**
-   * Pairwise physical circle collision between all humans:
-   * 1. Prevents humans from EVER overlapping / clipping through each other.
-   * 2. If a tumbling/launched human slams into a running human -> DOMINO chain knockdown!
-   */
   _resolveHumanCollisions() {
-    const minDist = HUMAN_RADIUS_M * 2.05; // ~0.98m center-to-center separation
+    const minDist = HUMAN_RADIUS_M * 2.12;
     const n = this.humans.length;
 
-    for (let i = 0; i < n; i++) {
-      const a = this.humans[i];
-      for (let j = i + 1; j < n; j++) {
-        const b = this.humans[j];
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < n; i++) {
+        const a = this.humans[i];
+        for (let j = i + 1; j < n; j++) {
+          const b = this.humans[j];
+          if (Math.abs(a.y - b.y) > 1.35) continue;
 
-        // Skip if vertically separated by > 1.3m (one flying high overhead)
-        if (Math.abs(a.y - b.y) > 1.35) continue;
+          const dxM = (b.x - a.x) * WORLD_HALF_WIDTH;
+          const dzM = b.z - a.z;
+          const distSq = dxM * dxM + dzM * dzM;
+          if (distSq >= minDist * minDist) continue;
 
-        const dxM = (b.x - a.x) * WORLD_HALF_WIDTH;
-        const dzM = b.z - a.z;
-        const distSq = dxM * dxM + dzM * dzM;
+          const dist = Math.sqrt(distSq) || 0.001;
+          const nx = dxM / dist;
+          const nz = dzM / dist;
+          const overlap = minDist - dist;
 
-        if (distSq >= minDist * minDist) continue;
+          const sepX = (nx * overlap * 0.55) / WORLD_HALF_WIDTH;
+          const sepZ = nz * overlap * 0.55;
 
-        const dist = Math.sqrt(distSq) || 0.001;
-        const nx = dxM / dist;
-        const nz = dzM / dist;
-        const overlap = minDist - dist;
+          a.x = clamp(a.x - sepX, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
+          b.x = clamp(b.x + sepX, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
+          a.z -= sepZ;
+          b.z += sepZ;
 
-        // Positional separation (push apart equally so they NEVER overlap visually!)
-        const sepX = (nx * overlap * 0.54) / WORLD_HALF_WIDTH;
-        const sepZ = nz * overlap * 0.54;
+          if (pass === 0) {
+            const rvx = (b.vx - a.vx) * WORLD_HALF_WIDTH;
+            const rvz = b.vz - a.vz;
+            const velAlongNormal = rvx * nx + rvz * nz;
+            if (velAlongNormal < 0) {
+              const jImp = -(1 + 0.55) * velAlongNormal * 0.5;
+              a.vx -= (jImp * nx) / WORLD_HALF_WIDTH;
+              b.vx += (jImp * nx) / WORLD_HALF_WIDTH;
+              a.vz -= jImp * nz;
+              b.vz += jImp * nz;
+            }
 
-        a.x = clamp(a.x - sepX, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
-        b.x = clamp(b.x + sepX, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
-        a.z -= sepZ;
-        b.z += sepZ;
-
-        // Relative velocity along collision normal (in m/s)
-        const rvx = (b.vx - a.vx) * WORLD_HALF_WIDTH;
-        const rvz = b.vz - a.vz;
-        const velAlongNormal = rvx * nx + rvz * nz;
-
-        if (velAlongNormal < 0) {
-          const restitution = 0.55;
-          const jImp = (-(1 + restitution) * velAlongNormal) * 0.5;
-          a.vx -= (jImp * nx) / WORLD_HALF_WIDTH;
-          b.vx += (jImp * nx) / WORLD_HALF_WIDTH;
-          a.vz -= jImp * nz;
-          b.vz += jImp * nz;
-        }
-
-        // DOMINO CHAIN KNOCKDOWN: tumbled human crashes into chasing human!
-        if (a.state === 'tumbled' && b.state === 'chasing' && b.dominoCooldown <= 0) {
-          this._triggerDomino(a, b, nx);
-        } else if (b.state === 'tumbled' && a.state === 'chasing' && a.dominoCooldown <= 0) {
-          this._triggerDomino(b, a, -nx);
+            // Domino chain knockdown!
+            if (a.state === 'tumbled' && b.state === 'chasing' && b.dominoCooldown <= 0) {
+              this._triggerDomino(a, b, nx);
+            } else if (b.state === 'tumbled' && a.state === 'chasing' && a.dominoCooldown <= 0) {
+              this._triggerDomino(b, a, -nx);
+            }
+          }
         }
       }
     }
@@ -750,9 +830,9 @@ export class CheeseMatch {
     victim.stateTimer = 1.25;
     victim.dominoCooldown = 1.6;
     const pushDir = Math.abs(dirX) > 0.15 ? Math.sign(dirX) : (this.rng() < 0.5 ? -1 : 1);
-    victim.vx = clamp(pushDir * (1.25 + this.rng() * 0.65), -3.2, 3.2);
+    victim.vx = clamp(pushDir * (1.2 + this.rng() * 0.65), -3.0, 3.0);
     victim.vz = Math.min(victim.vz * 0.3, -1.0);
-    victim.vy = 7.4 + this.rng() * 1.8;
+    victim.vy = 7.2 + this.rng() * 1.8;
     victim.y = 0.12;
     victim.tumbleSpin = pushDir * (10 + this.rng() * 4);
     victim.lastTumbledBySlot = tumbler.lastTumbledBySlot;
@@ -771,17 +851,24 @@ export class CheeseMatch {
   }
 
   _checkCaptures() {
-    if (this.elapsed < 1.6) return;
+    if (this.elapsed < 1.5) return;
 
     for (const p of this.players) {
       if (!p.alive) continue;
 
+      // Air-immunity rule: bouncing high in the air prevents chasers from grabbing the cheese!
+      if (p.y > 0.72) continue;
+
       for (const h of this.humans) {
-        if (h.state !== 'chasing') continue;
+        if (h.state !== 'chasing' && h.state !== 'diving') continue;
         const dz = Math.abs(p.z - h.z);
         const dx = Math.abs(p.x - h.x);
 
-        if (dz < CHEESE_RADIUS_Z + HUMAN_RADIUS_Z * 0.95 && dx < CHEESE_RADIUS_X + HUMAN_RADIUS_X * 0.95 && p.y < 1.15) {
+        // Diving lunge has slightly extended forward reach!
+        const reachZ = h.state === 'diving' ? CHEESE_RADIUS_Z + 0.72 : CHEESE_RADIUS_Z + HUMAN_RADIUS_Z * 0.9;
+        const reachX = CHEESE_RADIUS_X + HUMAN_RADIUS_X * 0.88;
+
+        if (dz < reachZ && dx < reachX) {
           p.alive = false;
           p.caughtAtZ = Math.round(p.z * 10) / 10;
           p.caughtByHuman = h.id;
@@ -846,7 +933,7 @@ export class CheeseMatch {
 
     const visibleObs = [];
     for (const o of this.obstacles) {
-      if (o.z >= minZ - 18 && o.z <= leadZ + 120) {
+      if (o.z >= minZ - 18 && o.z <= leadZ + 115) {
         visibleObs.push([
           o.id,
           o.type,
@@ -873,9 +960,9 @@ export class CheeseMatch {
         y: Math.round(p.y * 100) / 100,
         sp: Math.round(p.spin * 100) / 100,
         tl: Math.round(p.tilt * 100) / 100,
-        tr: Math.round(p.speedTrim * 100) / 100,
-        tx: p.targetX !== null ? Math.round(p.targetX * 1000) / 1000 : null,
+        jy: Math.round(p.joyY * 100) / 100,
         md: p.mudTimer > 0 ? 1 : 0,
+        bs: p.bushTimer > 0 ? 1 : 0,
         st: p.stunTimer > 0 ? 1 : 0,
         al: p.alive ? 1 : 0,
         cz: p.caughtAtZ,
