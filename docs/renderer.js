@@ -21,29 +21,27 @@ function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
-function hillCurveX(z) {
-  return Math.sin(z * 0.018) * 2.4 + Math.sin(z * 0.044 + 0.8) * 1.05;
+function hillCurveX() {
+  // Dead-straight Cooper's Hill downhill slope!
+  return 0;
 }
 
-function hillUndulationY(z) {
-  return Math.sin(z * 0.036) * 0.65;
+function hillUndulationY() {
+  return 0;
 }
 
-// Camera-relative 3D hill surface: rounded crest ahead plunging steeply into the valley!
-function hillGroundY(dz, wz, baseUndulY) {
-  const undulOffset = (hillUndulationY(wz) - baseUndulY) * clamp(Math.abs(dz) / 14, 0, 1);
-  // Ahead (dz > 0): smoothly pitches steeper downward over a rounded hill crest!
-  // Behind (dz < 0): rises gently uphill behind the chasing pack.
-  const aheadCurve = dz > 0 ? -(dz * dz) * 0.0052 : 0;
-  return -dz * 0.16 + aheadCurve + undulOffset;
+// Clean straight steep downhill slope: fences run ruler-straight down the hill!
+const STRAIGHT_SLOPE_GRADE = 0.28;
+
+function hillGroundY(dz) {
+  return -dz * STRAIGHT_SLOPE_GRADE;
 }
 
-function toLocal3D(wx, wz, wy, focusZ, baseCurveX, baseUndulY, outVec) {
+function toLocal3D(wx, wz, wy, focusZ, _baseCurveX, _baseUndulY, outVec) {
   const dz = wz - focusZ;
-  const curveOffset = (hillCurveX(wz) - baseCurveX) * clamp(Math.abs(dz) / 14, 0, 1);
-  const gy = hillGroundY(dz, wz, baseUndulY);
+  const gy = hillGroundY(dz);
   outVec.set(
-    wx * WORLD_HALF_WIDTH + curveOffset,
+    wx * WORLD_HALF_WIDTH,
     gy + wy,
     -dz
   );
@@ -832,7 +830,7 @@ export class HillRenderer {
     }
   }
 
-  _updateTerrain(focusZ, baseCurveX, baseUndulY) {
+  _updateTerrain(focusZ) {
     const pos = this.terrainGeo.attributes.position;
     const count = pos.count;
 
@@ -840,25 +838,25 @@ export class HillRenderer {
       const bx = this.terrainBaseXZ[i * 2];
       const bz = this.terrainBaseXZ[i * 2 + 1];
       const dz = -bz;
-      const wz = focusZ + dz;
 
-      const curveOffset = (hillCurveX(wz) - baseCurveX) * clamp(Math.abs(dz) / 14, 0, 1);
-      // Soft rolling English outer pasture hills beyond the fences
+      // Soft gentle pasture banks outside the straight wooden fences
       const edgeDist = Math.max(0, Math.abs(bx) - WORLD_HALF_WIDTH - 1.4);
-      const outerRoll = edgeDist * 0.075 + Math.sin(bx * 0.14 + wz * 0.04) * clamp(edgeDist / 14, 0, 1) * 1.1;
+      const outerRoll = edgeDist * 0.085;
 
-      const gy = hillGroundY(dz, wz, baseUndulY) + outerRoll;
-      pos.setXYZ(i, bx + curveOffset, gy, bz);
+      const gy = hillGroundY(dz) + outerRoll;
+      pos.setXYZ(i, bx, gy, bz);
     }
     pos.needsUpdate = true;
     this.terrainGeo.computeVertexNormals();
 
-    this.textures.grass.offset.y = -(focusZ / 9.5);
+    // POSITIVE offset.y matches rotated PlaneGeometry UV orientation (v=1 far, v=0 near):
+    // 1 texture repeat = terrainLength / repeat.y = 152 / 16 = 9.5m -> locks grass 1:1 to rocks & fences!
+    this.textures.grass.offset.y = focusZ / (this.terrainLength / 16);
   }
 
   _updateFences(focusZ, baseCurveX, baseUndulY) {
     const spacing = this.fenceSpacing;
-    const startIdx = Math.floor((focusZ - 18) / spacing);
+    const startIdx = Math.floor((focusZ - 22) / spacing);
     const edgeX = (WORLD_HALF_WIDTH + 0.45) / WORLD_HALF_WIDTH;
 
     for (let i = 0; i < this.fenceRows.length; i++) {
@@ -874,7 +872,6 @@ export class HillRenderer {
       row.lPost.position.set(pL.x, pL.y + 0.48, pL.z);
       row.rPost.position.set(pR.x, pR.y + 0.48, pR.z);
 
-      // Connect each wooden rail seamlessly from post i to post i+1 so fence curves cleanly over crest!
       const placeRail = (rail, a, b, yOff) => {
         rail.position.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 + yOff, (a.z + b.z) * 0.5);
         rail.lookAt(b.x, b.y + yOff, b.z);
@@ -890,10 +887,10 @@ export class HillRenderer {
     this.idleScrollZ += dt * 11.5;
     const z = this.idleScrollZ;
     const demoHumans = [
-      { id: 101, x: -0.66, z: z - 4.1, y: 0, s: 'chasing', r: 0, ph: z * 1.15, c: { shirt: '#d93b3b', shorts: '#3b4252', skin: '#e8b88a', hair: '#7c4a21', hat: 'none' } },
-      { id: 102, x: -0.24, z: z - 3.5, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 1.5, c: { shirt: '#2b6cb0', shorts: '#1e293b', skin: '#f5cfa0', hair: '#d4b46a', hat: 'none' } },
-      { id: 103, x: 0.22, z: z - 4.3, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 3.0, c: { shirt: '#2f855a', shorts: '#3e2723', skin: '#f0c090', hair: '#5a3820', hat: 'none' } },
-      { id: 104, x: 0.64, z: z - 3.7, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 4.4, c: { shirt: '#1f2937', shorts: '#334155', skin: '#f4c79c', hair: '#18181b', hat: 'none' } },
+      { id: 101, x: -0.66, z: z - 7.8, y: 0, s: 'chasing', r: 0, ph: z * 1.15, c: { shirt: '#d93b3b', shorts: '#3b4252', skin: '#e8b88a', hair: '#7c4a21', hat: 'none' } },
+      { id: 102, x: -0.24, z: z - 6.9, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 1.5, c: { shirt: '#2b6cb0', shorts: '#1e293b', skin: '#f5cfa0', hair: '#d4b46a', hat: 'none' } },
+      { id: 103, x: 0.22, z: z - 8.1, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 3.0, c: { shirt: '#2f855a', shorts: '#3e2723', skin: '#f0c090', hair: '#5a3820', hat: 'none' } },
+      { id: 104, x: 0.64, z: z - 7.2, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 4.4, c: { shirt: '#1f2937', shorts: '#334155', skin: '#f4c79c', hair: '#18181b', hat: 'none' } },
     ];
     const fakeState = {
       ph: 'idle',
@@ -919,8 +916,8 @@ export class HillRenderer {
     const baseCurveX = hillCurveX(focusZ);
     const baseUndulY = hillUndulationY(focusZ);
 
-    // 1. Curved pastoral hillside + rustic wooden fences dipping over crest
-    this._updateTerrain(focusZ, baseCurveX, baseUndulY);
+    // 1. Straight pastoral hillside + wooden fences plunging straight downhill
+    this._updateTerrain(focusZ);
     this._updateFences(focusZ, baseCurveX, baseUndulY);
 
     // 2. Thin Upright 3D Cheeses + Pale Cream Motion Trails
@@ -936,10 +933,10 @@ export class HillRenderer {
       toLocal3D(pl.x, pl.z, pl.y, focusZ, baseCurveX, baseUndulY, meshObj.group.position);
 
       meshObj.groundRing.position.y = -pl.y + 0.035;
+      meshObj.groundRing.rotation.x = -Math.PI / 2 - Math.atan(STRAIGHT_SLOPE_GRADE);
       const ringScale = clamp(1 - pl.y * 0.12, 0.55, 1.0);
       meshObj.groundRing.scale.setScalar(ringScale);
 
-      // Authentic upright wheel rolling spin + natural banking tilt on turns
       meshObj.wheel.rotation.x = -pl.sp;
       meshObj.group.rotation.z = -pl.tl;
       meshObj.group.rotation.y = -pl.tl * 0.35;
@@ -976,7 +973,7 @@ export class HillRenderer {
       }
     }
 
-    // 4. Sync Articulated 3D Chasing Humans (running, horizontal DIVE lunge, belly-flop, 3D tumble!)
+    // 4. Sync Articulated 3D Chasing Humans (waiting on start line, sprinting, diving, belly-flop, tumbling!)
     const activeHumanIds = new Set();
     for (const h of state.h) {
       activeHumanIds.add(h.id);
@@ -990,8 +987,16 @@ export class HillRenderer {
       toLocal3D(h.x, h.z, h.y, focusZ, baseCurveX, baseUndulY, model.root.position);
 
       const stride = Math.sin(h.ph);
-      if (h.s === 'diving') {
-        // Horizontal Superman lunge reaching forward for the cheese!
+      if (h.s === 'waiting') {
+        // Crouched ready on the start line during the 1-second Cooper's Hill head start!
+        model.body.position.y = 0.78;
+        model.body.rotation.set(-0.48, 0, 0);
+        model.leftArmPivot.rotation.x = -0.6;
+        model.rightArmPivot.rotation.x = 0.45;
+        model.leftLegPivot.rotation.x = 0.35;
+        model.rightLegPivot.rotation.x = -0.45;
+        model.shirtMat.color.copy(model.origShirtColor);
+      } else if (h.s === 'diving') {
         model.body.position.y = 0.65;
         model.body.rotation.set(-1.38, 0, 0);
         model.leftArmPivot.rotation.x = -2.85;
@@ -1000,7 +1005,6 @@ export class HillRenderer {
         model.rightLegPivot.rotation.x = 0.15;
         model.shirtMat.color.copy(model.origShirtColor);
       } else if (h.s === 'recovery') {
-        // Missed dive belly-flop on the grass!
         model.body.position.y = 0.28;
         model.body.rotation.set(-1.52, 0, 0.15);
         model.leftArmPivot.rotation.x = -1.6;
@@ -1029,9 +1033,8 @@ export class HillRenderer {
         model.rightLegPivot.rotation.x = 0;
         model.root.position.y += Math.abs(Math.sin(performance.now() * 0.014)) * 0.42;
       } else {
-        // Energetic downhill sprint reaching slightly forward!
         model.body.position.y = 0.92;
-        model.body.rotation.set(-0.26, 0, stride * 0.07);
+        model.body.rotation.set(-0.28, 0, stride * 0.07);
         model.leftLegPivot.rotation.x = stride * 1.05;
         model.rightLegPivot.rotation.x = -stride * 1.05;
         model.leftArmPivot.rotation.x = -stride * 0.9 - 0.35;
@@ -1061,20 +1064,19 @@ export class HillRenderer {
       m.material.color.set(pt.color);
     }
 
-    // 6. Signature Runaway Cheese Over-the-Pack Chase Camera!
-    // Sits high behind the chasers so runners fill the lower third, the thin upright cheese
-    // rolls cleanly in the middle third, and the rounded hill crest dips into mist in the upper third!
-    const targetCamX = focus.x * WORLD_HALF_WIDTH * 0.42;
+    // 6. Pulled-back Straight Downhill Chase Camera:
+    // Cheese sits clearly further ahead in the middle of the frame, with chasing pack well behind in foreground!
+    const targetCamX = focus.x * WORLD_HALF_WIDTH * 0.40;
     this.camX = lerp(this.camX, targetCamX, clamp(dt * 7.0, 0, 1));
 
-    const targetFov = 54 + clamp((focus.vz - 12) * 0.48, 0, 8) + (focus.jy > 0.2 ? 2.2 : 0);
+    const targetFov = 54 + clamp((focus.vz - 12) * 0.45, 0, 7) + (focus.jy > 0.2 ? 2.0 : 0);
     this.camFov = lerp(this.camFov, targetFov, clamp(dt * 5, 0, 1));
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
       this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
     }
 
-    this.camRoll = lerp(this.camRoll, -focus.tl * 0.06, clamp(dt * 6, 0, 1));
+    this.camRoll = lerp(this.camRoll, -focus.tl * 0.05, clamp(dt * 6, 0, 1));
 
     let shakeX = 0;
     let shakeY = 0;
@@ -1086,16 +1088,16 @@ export class HillRenderer {
 
     this.camera.position.set(
       this.camX + shakeX,
-      8.2 + focus.y * 0.16 + shakeY,
-      11.4
+      9.4 + focus.y * 0.14 + shakeY,
+      16.2
     );
-    const lookX = focus.x * WORLD_HALF_WIDTH * 0.46;
-    this.camera.lookAt(lookX, -2.9, -11.5);
+    const lookX = focus.x * WORLD_HALF_WIDTH * 0.44;
+    this.camera.lookAt(lookX, -4.6, -15.5);
     this.camera.rotation.z += this.camRoll;
 
     this.renderer.render(this.scene, this.camera);
 
-    // 7. Crisp minimal 2D FX overlay (rival badge + arcade popups)
+    // 7. Crisp minimal 2D FX overlay
     this._renderFxOverlay(state, focusSlot, focusZ, baseCurveX, baseUndulY);
   }
 

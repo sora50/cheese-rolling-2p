@@ -1,6 +1,6 @@
-import { HillRenderer } from './renderer.js?v=5';
-import { SoundEngine } from './audio.js?v=5';
-import { P2PNetworkClient } from './net.js?v=5';
+import { HillRenderer } from './renderer.js?v=6';
+import { SoundEngine } from './audio.js?v=6';
+import { P2PNetworkClient } from './net.js?v=6';
 
 const STORAGE_KEY = 'cheese_rolling_records_v1';
 
@@ -470,6 +470,9 @@ class CheeseRollingApp {
         this._showCenterBanner('GO!!', false, 0.7);
         this.sound.playGo();
         this.sound.startBgm(false);
+      } else if (ev.type === 'humans_released') {
+        const focus = snap.p[this.mySlot] || snap.p[0];
+        this.renderer.spawnPopup('追っ手スタート!!', focus.x, focus.z + 2.5, '#ffd23f', 1.05);
       } else if (ev.type === 'chaser_added') {
         const focus = snap.p[this.mySlot] || snap.p[0];
         this.renderer.spawnPopup(`${ev.milestone}m! 追っ手+1人`, focus.x, focus.z + 4, '#ffd23f', 1.1);
