@@ -281,6 +281,18 @@ export class P2PNetworkClient {
     });
   }
 
+  startSolo(name) {
+    this._cleanup();
+    this.role = 'solo';
+    this.roomCode = 'SOLO';
+    this.slots = [
+      { name: cleanName(name, 'レッドチーズ'), ready: false },
+      { name: 'CPUチーズ', ready: false },
+    ];
+    this._emitLocal({ type: 'joined', code: 'SOLO', slot: 0, solo: true });
+    this._startHostMatch();
+  }
+
   leaveRoom() {
     if (this.conn && this.conn.open) {
       this._sendPeer({ type: 'bye' });
@@ -290,6 +302,10 @@ export class P2PNetworkClient {
   }
 
   sendReady(ready) {
+    if (this.role === 'solo') {
+      if (ready) this._startHostMatch();
+      return;
+    }
     if (this.role === 'host') {
       this._setHostSlotReady(0, ready);
     } else if (this.role === 'guest') {
@@ -298,7 +314,7 @@ export class P2PNetworkClient {
   }
 
   sendInput(input) {
-    if (this.role === 'host') {
+    if (this.role === 'host' || this.role === 'solo') {
       if (this.match && (this.match.phase === 'playing' || this.match.phase === 'last_spurt')) {
         this.match.applyInput(0, input);
       }
@@ -436,6 +452,9 @@ export class P2PNetworkClient {
 
     this.loopTimer = setInterval(() => {
       if (!this.match) return;
+      if (this.role === 'solo') {
+        this._stepCpuAI();
+      }
       const snap = this.match.step();
       this._broadcast({ type: 'tick', d: snap });
 
@@ -458,8 +477,43 @@ export class P2PNetworkClient {
           summary,
           stats: this.stats,
         });
-        this._broadcast(this._buildRoomState());
+        if (this.role !== 'solo') {
+          this._broadcast(this._buildRoomState());
+        }
       }
     }, Math.round(1000 / TICK_RATE));
+  }
+
+  _stepCpuAI() {
+    const m = this.match;
+    if (!m || (m.phase !== 'playing' && m.phase !== 'last_spurt')) return;
+    const cpu = m.players[1];
+    if (!cpu || !cpu.alive) return;
+
+    // Look for nearest threatening fixed obstacle 1.2m..15m downhill
+    let dangerObs = null;
+    let bestDz = 999;
+    for (const o of m.obstacles) {
+      const dz = o.z - cpu.z;
+      if (dz > 0.8 && dz < 15.0 && Math.abs(o.x - cpu.x) < o.rx + 0.24) {
+        if (dz < bestDz) {
+          bestDz = dz;
+          dangerObs = o;
+        }
+      }
+    }
+
+    if (dangerObs) {
+      // Steer toward whichever side of the obstacle has more open slope width
+      const goRight = dangerObs.x < 0.05;
+      const safeX = goRight
+        ? Math.min(0.84, dangerObs.x + dangerObs.rx + 0.28)
+        : Math.max(-0.84, dangerObs.x - dangerObs.rx - 0.28);
+      m.applyInput(1, { targetX: safeX });
+    } else {
+      // Gentle playful weaving down the slope
+      const weaveX = Math.sin(m.elapsed * 0.9 + 1.2) * 0.48;
+      m.applyInput(1, { targetX: weaveX });
+    }
   }
 }

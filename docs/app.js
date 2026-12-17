@@ -100,6 +100,7 @@ class CheeseRollingApp {
       inputCode: $('input-code'),
       btnCreate: $('btn-create'),
       btnJoin: $('btn-join'),
+      btnSolo: $('btn-solo'),
       homeError: $('home-error'),
       statBest: $('stat-best'),
       statRecord: $('stat-record'),
@@ -174,9 +175,18 @@ class CheeseRollingApp {
       this.net.joinRoom(code, this.records.name);
     });
 
+    this.el.btnSolo.addEventListener('click', () => {
+      this.sound.unlock();
+      this._saveName();
+      this._hideHomeError();
+      this.isSolo = true;
+      this.net.startSolo(this.records.name);
+    });
+
     this.el.btnLeave.addEventListener('click', () => {
       this.sound.stopBgm();
       this.net.leaveRoom();
+      this.isSolo = false;
       this._clearRoomUrl();
       this._setScreen('home');
     });
@@ -204,6 +214,10 @@ class CheeseRollingApp {
     this.el.btnRematch.addEventListener('click', () => {
       this.sound.unlock();
       this.el.screenResult.hidden = true;
+      if (this.isSolo) {
+        this.net.sendReady(true);
+        return;
+      }
       this._setScreen('lobby');
       this.isReady = true;
       this.net.sendReady(true);
@@ -212,7 +226,13 @@ class CheeseRollingApp {
 
     this.el.btnBackLobby.addEventListener('click', () => {
       this.el.screenResult.hidden = true;
-      this._setScreen('lobby');
+      if (this.isSolo) {
+        this.net.leaveRoom();
+        this.isSolo = false;
+        this._setScreen('home');
+      } else {
+        this._setScreen('lobby');
+      }
     });
   }
 
@@ -323,6 +343,10 @@ class CheeseRollingApp {
       this.roomCode = msg.code;
       this.mySlot = msg.slot;
       this.isReady = false;
+      this.isSolo = Boolean(msg.solo);
+      if (this.isSolo) {
+        return;
+      }
       this.el.lobbyCode.textContent = msg.code;
       const url = new URL(window.location.href);
       url.search = `?room=${msg.code}`;
@@ -519,6 +543,8 @@ class CheeseRollingApp {
     this.mode = 'result';
     this.el.hud.hidden = true;
     this.el.screenResult.hidden = false;
+    this.el.btnRematch.textContent = this.isSolo ? '🔥 もう1回遊ぶ！（1人）' : '🔥 もう1回対戦する！';
+    this.el.btnBackLobby.textContent = this.isSolo ? 'ホームへ戻る' : 'ロビーへ戻る';
 
     const myWon = summary.winnerSlot === this.mySlot;
     const winner = summary.players[summary.winnerSlot];
