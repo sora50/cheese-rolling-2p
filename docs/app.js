@@ -1,6 +1,6 @@
-import { HillRenderer } from './renderer.js';
-import { SoundEngine } from './audio.js';
-import { P2PNetworkClient } from './net.js';
+import { HillRenderer } from './renderer.js?v=4';
+import { SoundEngine } from './audio.js?v=4';
+import { P2PNetworkClient } from './net.js?v=4';
 
 const STORAGE_KEY = 'cheese_rolling_records_v1';
 

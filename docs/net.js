@@ -6,7 +6,7 @@
  * snapshots to Guest (2P) over a low-latency WebRTC DataChannel.
  */
 
-import { CheeseMatch, TICK_RATE } from './engine.js';
+import { CheeseMatch, TICK_RATE } from './engine.js?v=4';
 
 const PEER_PREFIX = 'chz2p-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
