@@ -16,7 +16,7 @@
 export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
 
-export const WORLD_HALF_WIDTH = 5.2; // 10.4m pastoral corridor between brown wooden fences
+export const WORLD_HALF_WIDTH = 7.6; // 15.2m open pastoral hillside between brown wooden fences
 export const HILL_HALF_WIDTH = 1.0;
 
 // Shared exact Cooper's Hill vertical profile (used identically by physics & 3D renderer!)
@@ -165,7 +165,7 @@ export class CheeseMatch {
     this.loserSlot = null;
 
     this.nextObstacleId = 1;
-    this.generatedUntilZ = 20;
+    this.generatedUntilZ = 10;
     this.obstacles = [];
     this.events = [];
     this.queuedEvents = [];
@@ -180,7 +180,7 @@ export class CheeseMatch {
       this.players.push({
         slot,
         name: info.name || (slot === 0 ? 'レッドチーズ' : 'ブルーチーズ'),
-        x: this.solo ? 0 : (slot === 0 ? -0.25 : 0.25),
+        x: this.solo ? 0 : (slot === 0 ? -0.17 : 0.17),
         vx: 0,
         z: 0,
         vz: 7.2, // energetic toss off top of Cooper's Hill!
@@ -206,11 +206,11 @@ export class CheeseMatch {
     // 5 well-spaced chasers crouched behind the cheeses, fitting 100% inside portrait width!
     this.humans = [];
     const initialPack = [
-      { x: -0.48, z: -3.9 },
-      { x: -0.25, z: -3.5 },
+      { x: -0.32, z: -3.9 },
+      { x: -0.16, z: -3.5 },
       { x: 0.00, z: -4.6 },
-      { x: 0.25, z: -3.5 },
-      { x: 0.48, z: -3.9 },
+      { x: 0.16, z: -3.5 },
+      { x: 0.32, z: -3.9 },
     ];
     for (let i = 0; i < initialPack.length; i++) {
       this._spawnHuman(initialPack[i].x, initialPack[i].z, 0, 'waiting');
@@ -225,7 +225,7 @@ export class CheeseMatch {
     const style = HUMAN_STYLES[idx % HUMAN_STYLES.length];
     this.humans.push({
       id,
-      x: clamp(x, -0.86, 0.86),
+      x: clamp(x, -0.88, 0.88),
       vx: 0,
       z,
       vz,
@@ -238,8 +238,8 @@ export class CheeseMatch {
       tumbleSpin: 0,
       stridePhase: idx * 1.25,
       targetSlot: idx % this.players.length,
-      formationSpread: (((idx % 5) - 2) / 2) * 0.46,
-      maxLatAccel: 2.9 + (idx % 3) * 0.38,
+      formationSpread: (((idx % 5) - 2) / 2) * (2.3 / WORLD_HALF_WIDTH),
+      maxLatAccel: (9.5 + (idx % 3) * 1.4) / WORLD_HALF_WIDTH,
       stridePower: 1.0 + (idx % 3 === 0 ? 0.05 : idx % 3 === 1 ? 0.01 : -0.04),
       bushTimer: 0,
       style,
@@ -283,26 +283,28 @@ export class CheeseMatch {
 
   _generateObstaclesUpTo(targetZ) {
     while (this.generatedUntilZ < targetZ) {
-      const progress = clamp(this.generatedUntilZ / 700, 0, 1);
-      const minGap = 9.2 - progress * 2.8;
-      const maxGap = 14.5 - progress * 4.0;
+      // Spacious Runaway Cheese obstacle cadence: open green hillside with clear tactical lines!
+      const progress = clamp(this.generatedUntilZ / 900, 0, 1);
+      const minGap = 18.0 - progress * 5.0; // 18m early -> 13m deep
+      const maxGap = 27.0 - progress * 6.5; // 27m early -> 20.5m deep
       const gap = minGap + this.rng() * (maxGap - minGap);
       this.generatedUntilZ += gap;
 
       const z = this.generatedUntilZ;
       let count = 1;
       const roll = this.rng();
-      if (roll < 0.44 + progress * 0.22) count = 2;
-      else if (progress > 0.35 && roll > 0.86) count = 3;
+      if (roll < 0.28 + progress * 0.22) count = 2;
+      else if (progress > 0.45 && roll > 0.92) count = 3;
 
       const placedXs = [];
       for (let i = 0; i < count; i++) {
         const def = pickObstacleType(this.rng);
         let x = 0;
         let ok = false;
-        for (let attempt = 0; attempt < 8; attempt++) {
+        const minPairSep = def.rx + 3.4 / WORLD_HALF_WIDTH;
+        for (let attempt = 0; attempt < 10; attempt++) {
           x = (this.rng() * 2 - 1) * (HILL_HALF_WIDTH - def.rx - 0.06);
-          if (placedXs.every((px) => Math.abs(px - x) > def.rx + 0.35)) {
+          if (placedXs.every((px) => Math.abs(px - x) > minPairSep)) {
             ok = true;
             break;
           }
@@ -315,7 +317,7 @@ export class CheeseMatch {
           type: def.type,
           category: def.category,
           x,
-          z: z + (this.rng() - 0.5) * 1.4,
+          z: z + (this.rng() - 0.5) * 2.2,
           rx: def.rx,
           rz: def.rz,
           height: def.height,
@@ -396,13 +398,14 @@ export class CheeseMatch {
     const aliveList = this.players.filter((p) => p.alive);
     const minAliveZ = aliveList.length > 0 ? Math.min(...aliveList.map((p) => p.z)) : leadZ;
 
-    // Every 100m, +1 new chaser joins the pursuit!
+    // Every 100m, +1 new chaser joins the pursuit smoothly from behind!
     const milestone = Math.floor(leadZ / 100);
     if (milestone > this.lastReinforceMilestone && this.humans.length < MAX_HUMANS) {
       this.lastReinforceMilestone = milestone;
-      const spawnX = (this.rng() * 2 - 1) * 0.65;
+      const leadPlayer = aliveList[0] || this.players[0];
+      const spawnX = clamp(leadPlayer.x + (this.rng() * 2 - 1) * 0.34, -0.84, 0.84);
       const leadVz = Math.max(...this.players.map((p) => p.vz));
-      this._spawnHuman(spawnX, minAliveZ - 7.2, leadVz * 0.92);
+      this._spawnHuman(spawnX, minAliveZ - 11.5, leadVz + 3.0);
       this._emit('chaser_added', {
         total: this.humans.length,
         milestone: milestone * 100,
@@ -410,7 +413,7 @@ export class CheeseMatch {
     }
 
     this._generateObstaclesUpTo(leadZ + 175);
-    const pruneZ = minAliveZ - 42;
+    const pruneZ = minAliveZ - 48;
     if (this.obstacles.length > 0 && this.obstacles[0].z < pruneZ) {
       this.obstacles = this.obstacles.filter((o) => o.z >= pruneZ);
     }
@@ -419,7 +422,10 @@ export class CheeseMatch {
       if (obs.hitFlash > 0) obs.hitFlash = Math.max(0, obs.hitFlash - DT);
     }
 
-    // 1. Update Cheeses (Newtonian slope physics synced to exact worldHillSlope!)
+    // 1. Update Cheeses (Newtonian slope physics + weighty realistic lateral rolling inertia!)
+    const MAX_CHEESE_LAT_SPEED_M = 4.7; // realistic heavy wheel carve speed (m/s) -> must read obstacles ahead!
+    const MAX_CHEESE_VX = 6.8 / WORLD_HALF_WIDTH;
+
     for (const p of this.players) {
       if (!p.alive) continue;
 
@@ -438,39 +444,41 @@ export class CheeseMatch {
       const frictionAccel = airborne ? 0 : mu * GRAVITY_SLOPE * trig.cos;
       const dragAccel = AIR_DRAG_COEFF * p.vz * Math.abs(p.vz);
 
-      // Joystick Up = accelerate, Down = brake
+      // Joystick Up = accelerate, Down = brake; sharp lateral carving scrubs a little downhill speed
       const joyAccel = airborne
         ? 0
-        : (p.joyY > 0 ? p.joyY * 2.15 : p.joyY * 5.0);
-      const carveDrag = airborne ? 0 : Math.abs(p.vx) * 0.16;
+        : (p.joyY > 0 ? p.joyY * 1.35 : p.joyY * 4.8);
+      const vxM = p.vx * WORLD_HALF_WIDTH;
+      const carveDrag = airborne ? 0 : Math.abs(vxM) * 0.22;
 
       const az = gravityAccel - frictionAccel - dragAccel + joyAccel - carveDrag;
       p.vz = Math.max(2.2, p.vz + az * DT);
 
-      // Expressive responsive lateral steering
-      const grip = p.stunTimer > 0 ? 0.40 : airborne ? 0.30 : (p.mudTimer > 0 || p.bushTimer > 0) ? 0.65 : 1.0;
-      const desiredVx = p.joyX * 2.55;
-      const latGain = Math.abs(p.joyX) > 0.04 ? 15.5 * grip : 6.0 * grip;
-      const ax = clamp((desiredVx - p.vx) * latGain, -28.0 * grip, 28.0 * grip);
+      // Weighty, physically grounded lateral carving (real inertia & anticipation required!)
+      const grip = p.stunTimer > 0 ? 0.35 : airborne ? 0.22 : (p.mudTimer > 0 || p.bushTimer > 0) ? 0.58 : 1.0;
+      const desiredVx = (p.joyX * MAX_CHEESE_LAT_SPEED_M) / WORLD_HALF_WIDTH;
+      const latGain = Math.abs(p.joyX) > 0.04 ? 3.8 * grip : 2.1 * grip;
+      const maxLatAccel = (12.5 * grip) / WORLD_HALF_WIDTH;
+      const ax = clamp((desiredVx - p.vx) * latGain, -maxLatAccel, maxLatAccel);
 
-      p.vx = clamp(p.vx + ax * DT, -3.8, 3.8);
+      p.vx = clamp(p.vx + ax * DT, -MAX_CHEESE_VX, MAX_CHEESE_VX);
       p.x += p.vx * DT;
 
       const maxX = HILL_HALF_WIDTH - CHEESE_RADIUS_X;
       if (p.x < -maxX) {
         p.x = -maxX;
-        p.vx = Math.abs(p.vx) * 0.55 + 0.25;
+        p.vx = Math.abs(p.vx) * 0.50 + 1.2 / WORLD_HALF_WIDTH;
       } else if (p.x > maxX) {
         p.x = maxX;
-        p.vx = -Math.abs(p.vx) * 0.55 - 0.25;
+        p.vx = -Math.abs(p.vx) * 0.50 - 1.2 / WORLD_HALF_WIDTH;
       }
 
       p.z += p.vz * DT;
       p.spin += (p.vz / CHEESE_RADIUS_M) * DT * 0.52;
 
-      // Expressive ~31 deg banking tilt into turns (matching Runaway Cheese!)
-      const targetTilt = clamp(p.vx * 0.26, -0.54, 0.54);
-      p.tilt += (targetTilt - p.tilt) * 0.28;
+      // Expressive ~31 deg banking tilt proportional to real lateral speed (m/s)
+      const targetTilt = clamp(p.vx * WORLD_HALF_WIDTH * 0.095, -0.54, 0.54);
+      p.tilt += (targetTilt - p.tilt) * 0.22;
 
       if (p.y > 0 || p.vy !== 0) {
         p.vy -= AIR_GRAVITY_Y * DT;
@@ -493,7 +501,7 @@ export class CheeseMatch {
       this._handleCheeseVsCheese();
     }
 
-    // 3. Chasing Humans (1.0s head start, fair pursuit, lateral anti-clump, dives, obstacles)
+    // 3. Chasing Humans (1.0s head start, relentless return pursuit, lateral anti-clump, dives, obstacles)
     this._updateHumans();
 
     // 4. 4-Pass Human-vs-Human Collision Separation + Domino Knockdowns!
@@ -506,11 +514,13 @@ export class CheeseMatch {
   }
 
   _handleCheeseObstacles(p) {
+    const maxVx = 7.4 / WORLD_HALF_WIDTH;
     for (const obs of this.obstacles) {
       const dz = obs.z - p.z;
-      if (dz < 0 && dz > -1.5) {
-        const dx = Math.abs(p.x - obs.x);
-        if (dx > obs.rx + CHEESE_RADIUS_X * 0.5 && dx < obs.rx + 0.40) {
+      if (dz < 0 && dz > -1.8) {
+        const dxM = Math.abs(p.x - obs.x) * WORLD_HALF_WIDTH;
+        const obsRm = obs.rx * WORLD_HALF_WIDTH;
+        if (dxM > obsRm + CHEESE_RADIUS_M * 0.5 && dxM < obsRm + 2.4) {
           if (!p.obstacleDodges.has(obs.id)) {
             p.obstacleDodges.set(obs.id, this.elapsed);
           }
@@ -533,15 +543,15 @@ export class CheeseMatch {
           p.vy = Math.min(6.4, Math.max(p.vy, 5.2 + speedMag * 0.05));
           p.y = Math.max(p.y, 0.10);
           p.vz = Math.max(3.8, p.vz * 0.56);
-          p.vx = clamp(p.vx + nx * 0.72, -3.2, 3.2);
+          p.vx = clamp(p.vx + (nx * 3.2) / WORLD_HALF_WIDTH, -maxVx, maxVx);
         } else {
-          p.x = clamp(obs.x + nx * (minDistX + 0.02), -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
-          p.vx = clamp(nx * (1.35 + speedMag * 0.075), -3.5, 3.5);
+          p.x = clamp(obs.x + nx * (minDistX + 0.015), -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
+          p.vx = clamp((nx * (4.2 + speedMag * 0.14)) / WORLD_HALF_WIDTH, -maxVx, maxVx);
           p.vz = Math.max(3.6, p.vz * 0.50);
           p.vy = Math.min(6.0, Math.max(p.vy, 4.8 + speedMag * 0.05));
           p.y = Math.max(p.y, 0.08);
         }
-        p.stunTimer = 0.26;
+        p.stunTimer = 0.28;
         this._emit('cheese_hit', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
       } else if (obs.category === 'bounce') {
         // Crisp 1.0-1.35m arc: clears chaser grabs cleanly without launching into outer space!
@@ -550,7 +560,7 @@ export class CheeseMatch {
           const speedRatio = clamp(p.vz / 18, 0.82, 1.12);
           p.vy = (obs.type === 'hay' ? 6.6 : 7.2) * speedRatio;
           p.y = Math.max(p.y, 0.12);
-          p.vx = clamp(p.vx + pushDir * 0.55, -3.2, 3.2);
+          p.vx = clamp(p.vx + (pushDir * 2.4) / WORLD_HALF_WIDTH, -maxVx, maxVx);
           p.vz = Math.max(6.2, p.vz * (obs.type === 'hay' ? 0.76 : 0.92));
           this._emit('cheese_bounce', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
         }
@@ -574,7 +584,7 @@ export class CheeseMatch {
     }
 
     for (const [obsId, t] of p.obstacleDodges) {
-      if (this.elapsed - t > 3.0) p.obstacleDodges.delete(obsId);
+      if (this.elapsed - t > 3.5) p.obstacleDodges.delete(obsId);
     }
   }
 
@@ -588,6 +598,7 @@ export class CheeseMatch {
     const dx = b.x - a.x;
     const dy = Math.abs(a.y - b.y);
     const minDistX = CHEESE_RADIUS_X * 2.2;
+    const maxVx = 7.4 / WORLD_HALF_WIDTH;
 
     if (dz < CHEESE_RADIUS_Z * 2.1 && Math.abs(dx) < minDistX && dy < 0.75) {
       const dir = dx === 0 ? 1 : Math.sign(dx);
@@ -595,14 +606,14 @@ export class CheeseMatch {
       a.x = clamp(a.x - dir * overlap * 0.55, -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
       b.x = clamp(b.x + dir * overlap * 0.55, -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
 
-      const va = a.vx;
-      const vb = b.vx;
-      const rel = (va - vb) * dir;
-      const j = Math.max(1.25, rel * 0.94 + 0.65);
+      const vaM = a.vx * WORLD_HALF_WIDTH;
+      const vbM = b.vx * WORLD_HALF_WIDTH;
+      const relM = (vaM - vbM) * dir;
+      const jM = Math.max(5.2, relM * 0.94 + 2.8);
 
-      const aAggressor = Math.abs(va) >= Math.abs(vb);
-      a.vx = clamp(va - dir * j, -3.8, 3.8);
-      b.vx = clamp(vb + dir * j, -3.8, 3.8);
+      const aAggressor = Math.abs(vaM) >= Math.abs(vbM);
+      a.vx = clamp((vaM - dir * jM) / WORLD_HALF_WIDTH, -maxVx, maxVx);
+      b.vx = clamp((vbM + dir * jM) / WORLD_HALF_WIDTH, -maxVx, maxVx);
       a.vy = Math.max(a.vy, 2.4);
       b.vy = Math.max(b.vy, 2.4);
       a.bumpCooldown = 0.3;
@@ -632,15 +643,15 @@ export class CheeseMatch {
       for (const h of this.humans) {
         if (h.state === 'waiting') {
           h.state = 'chasing';
-          h.vz = 7.8; // accelerates realistically from standing start -> cheese gets clean opening separation!
+          h.vz = 9.0; // crisp burst off the starting line -> cheese gets clean opening lead!
         }
       }
       this._emit('humans_released', {});
     }
 
-    const timeDrive = clamp(this.elapsed / 100, 0, 1) * 1.1;
+    const timeDrive = clamp(this.elapsed / 95, 0, 1) * 1.15;
     const spurtDrive = this.phase === 'last_spurt'
-      ? 2.0 + this.lastSpurtTime * 0.38
+      ? 2.2 + this.lastSpurtTime * 0.40
       : 0;
 
     for (const h of this.humans) {
@@ -649,7 +660,7 @@ export class CheeseMatch {
       if (h.diveCooldown > 0) h.diveCooldown = Math.max(0, h.diveCooldown - DT);
       if (h.bushTimer > 0) h.bushTimer = Math.max(0, h.bushTimer - DT);
 
-      h.stridePhase += DT * (h.state === 'chasing' ? clamp(h.vz * 0.86, 4, 22) : 4);
+      h.stridePhase += DT * (h.state === 'chasing' ? clamp(h.vz * 0.86, 4, 24) : 4);
 
       if (h.y > 0 || h.vy !== 0) {
         h.vy -= AIR_GRAVITY_Y * DT;
@@ -658,7 +669,7 @@ export class CheeseMatch {
           h.y = 0;
           if (h.state === 'diving') {
             h.state = 'recovery';
-            h.stateTimer = 0.90;
+            h.stateTimer = 0.85;
             h.vy = 0;
           } else if (Math.abs(h.vy) > 3.0) {
             h.vy = -h.vy * 0.32;
@@ -675,7 +686,7 @@ export class CheeseMatch {
         h.vz *= 0.985;
         if (h.stateTimer <= 0 && h.y <= 0.05) {
           h.state = 'recovery';
-          h.stateTimer = 0.85;
+          h.stateTimer = 0.80;
         }
         continue;
       }
@@ -685,9 +696,10 @@ export class CheeseMatch {
         h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
         h.vx *= 0.86;
         h.z += h.vz * DT;
-        h.vz *= 0.88;
+        h.vz *= 0.90;
         if (h.stateTimer <= 0) {
           h.state = 'chasing';
+          h.vz = Math.max(h.vz, 7.5);
           h.diveCooldown = 2.0;
         }
         continue;
@@ -699,10 +711,11 @@ export class CheeseMatch {
         h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
         h.vx *= h.y > 0.1 ? 0.99 : 0.91;
         h.z += h.vz * DT;
-        h.vz = h.vz * (h.y > 0.1 ? 0.992 : 0.92) + (h.y <= 0.1 ? 0.4 * DT : 0);
+        h.vz = h.vz * (h.y > 0.1 ? 0.992 : 0.92) + (h.y <= 0.1 ? 0.6 * DT : 0);
 
         if (h.stateTimer <= 0 && h.y <= 0.05) {
           h.state = 'chasing';
+          h.vz = Math.max(h.vz, 7.0); // energetic push-off when getting back up!
           h.tumbleRot = 0;
           h.tumbleSpin = 0;
           h.lastHitObsId = -1;
@@ -713,28 +726,41 @@ export class CheeseMatch {
 
       let target = alivePlayers[0];
       if (alivePlayers.length === 2) {
-        const d0 = Math.abs(alivePlayers[0].z - h.z) + Math.abs(alivePlayers[0].x - h.x) * 4.2;
-        const d1 = Math.abs(alivePlayers[1].z - h.z) + Math.abs(alivePlayers[1].x - h.x) * 4.2;
+        const d0 = Math.abs(alivePlayers[0].z - h.z) + Math.abs(alivePlayers[0].x - h.x) * WORLD_HALF_WIDTH * 0.85;
+        const d1 = Math.abs(alivePlayers[1].z - h.z) + Math.abs(alivePlayers[1].x - h.x) * WORLD_HALF_WIDTH * 0.85;
         target = d0 < d1 ? alivePlayers[0] : alivePlayers[1];
       }
       h.targetSlot = target.slot;
 
-      const distBehind = target.z - h.z;
-      const latGap = Math.abs(target.x - h.x);
+      let distBehind = target.z - h.z;
+
+      // Off-screen stranded safety net: ONLY triggers if a chaser somehow got knocked >52m behind
+      // (far off-screen), smoothly rejoining them well behind the camera so nobody vanishes forever!
+      if (distBehind > 52.0) {
+        h.z = target.z - 22.0;
+        h.x = clamp(target.x + h.formationSpread, -0.84, 0.84);
+        h.vz = Math.max(h.vz, target.vz + 3.5);
+        h.vx = 0;
+        h.lastHitObsId = -1;
+        distBehind = target.z - h.z;
+      }
+
+      const latGapM = Math.abs(target.x - h.x) * WORLD_HALF_WIDTH;
 
       // Horizontal dive lunge when closing right behind a grounded cheese!
       if (
         this.elapsed > 2.6 &&
         h.diveCooldown <= 0 &&
         distBehind > 0.8 &&
-        distBehind < 3.0 &&
-        latGap < 0.22 &&
+        distBehind < 3.1 &&
+        latGapM < 1.25 &&
         target.y < 0.65
       ) {
         h.state = 'diving';
         h.stateTimer = 0.50;
         h.diveCooldown = 2.5;
-        h.vx = clamp((target.x - h.x) * 3.6, -2.0, 2.0);
+        const maxDiveVx = 5.0 / WORLD_HALF_WIDTH;
+        h.vx = clamp((target.x - h.x) * 3.2, -maxDiveVx, maxDiveVx);
         h.vz = Math.max(h.vz, target.vz) + 3.2;
         h.vy = 4.0;
         h.y = 0.14;
@@ -742,24 +768,24 @@ export class CheeseMatch {
         continue;
       }
 
-      // Fair, rewarding Newtonian sprint pursuit:
-      // - Gently creeps closer over time so acceleration alone can't escape forever,
-      // - Mild catch-up only beyond 6.5m (max +4.6 m/s^2) so tripping chasers on obstacles
-      //   earns GENUINE breathing room instead of instant rubber-band snapback!
+      // Relentless, natural Newtonian sprint pursuit:
+      // - On-screen (<=7.5m): competitive sprint slightly faster than cheese over time.
+      // - Recovering (>7.5m): smooth progressive sprint surge brings tripped chasers back in ~4-5s!
       const trig = localSlopeTrig(h.z);
-      let sprintThrust = (0.38 + timeDrive * 1.15 + spurtDrive) * h.stridePower;
+      let sprintThrust = (2.25 + timeDrive * 1.45 + spurtDrive) * h.stridePower;
       if (h.bushTimer > 0) {
-        sprintThrust -= 6.0;
-      } else if (distBehind > 6.5) {
-        sprintThrust += clamp((distBehind - 6.5) * 0.48, 0, 4.6);
+        sprintThrust -= 6.2;
+      } else if (distBehind > 6.0) {
+        sprintThrust += clamp((distBehind - 6.0) * 0.48, 0, 6.8);
       } else if (distBehind < -0.6) {
         sprintThrust = -7.5;
       }
 
       const grav = GRAVITY_SLOPE * trig.sin;
-      const drag = AIR_DRAG_COEFF * 1.03 * h.vz * Math.abs(h.vz);
+      const drag = AIR_DRAG_COEFF * 1.02 * h.vz * Math.abs(h.vz);
       const az = grav + sprintThrust - drag;
-      h.vz = clamp(h.vz + az * DT, 2.0, 31.0);
+      const maxHumanVz = distBehind > 12.0 ? 32.0 : 28.0;
+      h.vz = clamp(h.vz + az * DT, 2.5, maxHumanVz);
       h.z += h.vz * DT;
 
       // Pre-steer lateral personal-space repulsion so running chasers fan out cleanly without piling up!
@@ -772,19 +798,41 @@ export class CheeseMatch {
         const d = Math.hypot(ox, oz);
         if (d > 0.001 && d < 1.85) {
           const push = (1.85 - d) / 1.85;
-          repelX += (ox / d) * push * 0.55;
+          repelX += ((ox / d) * push * 2.6) / WORLD_HALF_WIDTH;
+        }
+      }
+
+      // Off-screen obstacle avoidance (distBehind > 11m ONLY):
+      // Recovering chasers weave around off-screen rocks so they reliably rejoin the chase,
+      // while on-screen chasers (<=11m) stay 100% trappable by the player!
+      let avoidX = 0;
+      if (distBehind > 11.0) {
+        for (const obs of this.obstacles) {
+          const odz = obs.z - h.z;
+          if (odz <= 0 || odz > 9.5) continue;
+          const odx = h.x - obs.x;
+          const clearance = obs.rx + HUMAN_RADIUS_X + 0.85 / WORLD_HALF_WIDTH;
+          if (Math.abs(odx) < clearance) {
+            const steerDir = odx === 0 ? (obs.x > 0 ? -1 : 1) : Math.sign(odx);
+            avoidX += steerDir * (clearance - Math.abs(odx)) * 1.8;
+          }
         }
       }
 
       const spreadFactor = clamp((distBehind - 1.5) / 4.0, 0, 1);
-      const aimX = clamp(target.x + h.formationSpread * spreadFactor + repelX, -0.84, 0.84);
-      const desiredVx = clamp((aimX - h.x) * 2.6, -1.8, 1.8);
+      const aimX = clamp(target.x + h.formationSpread * spreadFactor + repelX + avoidX, -0.88, 0.88);
+      const maxChaseVx = 4.6 / WORLD_HALF_WIDTH;
+      const desiredVx = clamp((aimX - h.x) * 2.5, -maxChaseVx, maxChaseVx);
       const dvx = desiredVx - h.vx;
       const maxStep = h.maxLatAccel * DT;
       h.vx += clamp(dvx, -maxStep, maxStep);
       h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
 
-      this._handleHumanObstacles(h);
+      // Only trigger obstacle crashes when on-screen / near the action (distBehind <= 16m)
+      // so recovering off-screen chasers never get permanently stuck behind the camera!
+      if (distBehind <= 16.0) {
+        this._handleHumanObstacles(h);
+      }
     }
   }
 
@@ -799,7 +847,7 @@ export class CheeseMatch {
       obs.hitFlash = 0.3;
 
       if (obs.category === 'slow') {
-        h.bushTimer = 0.90;
+        h.bushTimer = 0.85;
         continue;
       }
 
@@ -809,25 +857,25 @@ export class CheeseMatch {
 
       if (obs.category === 'hard') {
         h.state = 'tumbled';
-        h.stateTimer = 1.55;
-        h.vx = pushDir * (1.3 + this.rng() * 0.75) * impactSpeed;
-        h.vz = -2.2 * impactSpeed;
-        h.vy = (7.8 + this.rng() * 2.0) * impactSpeed;
+        h.stateTimer = 1.35;
+        h.vx = (pushDir * (5.2 + this.rng() * 2.6) * impactSpeed) / WORLD_HALF_WIDTH;
+        h.vz = -1.5 * impactSpeed;
+        h.vy = (7.6 + this.rng() * 1.8) * impactSpeed;
         h.y = 0.15;
         h.tumbleSpin = pushDir * (11 + this.rng() * 5);
       } else if (obs.category === 'bounce') {
         h.state = 'tumbled';
-        h.stateTimer = 1.65;
-        h.vx = pushDir * (1.0 + this.rng() * 0.7);
-        h.vz = 1.0 * impactSpeed;
-        h.vy = (11.5 + this.rng() * 2.0) * impactSpeed;
+        h.stateTimer = 1.45;
+        h.vx = (pushDir * (4.2 + this.rng() * 2.4)) / WORLD_HALF_WIDTH;
+        h.vz = 1.5 * impactSpeed;
+        h.vy = (11.0 + this.rng() * 1.8) * impactSpeed;
         h.y = 0.2;
         h.tumbleSpin = pushDir * (13 + this.rng() * 5);
       } else if (obs.category === 'mud') {
         h.state = 'mudded';
-        h.stateTimer = 1.25;
+        h.stateTimer = 1.15;
         h.vx *= 0.2;
-        h.vz = Math.max(1.8, h.vz * 0.24);
+        h.vz = Math.max(2.5, h.vz * 0.28);
         h.vy = 2.5;
         h.y = 0.05;
         h.tumbleSpin = pushDir * 4.5;
@@ -845,7 +893,7 @@ export class CheeseMatch {
       if (blockerSlot === null) {
         for (const p of this.players) {
           if (!p.alive) continue;
-          if (p.z > obs.z && p.z - obs.z < 12.0 && Math.abs(p.x - obs.x) < 0.55) {
+          if (p.z > obs.z && p.z - obs.z < 12.0 && Math.abs(p.x - obs.x) * WORLD_HALF_WIDTH < 3.0) {
             blockerSlot = p.slot;
             p.blocks += 1;
             break;
@@ -923,12 +971,13 @@ export class CheeseMatch {
 
   _triggerDomino(tumbler, victim, dirX) {
     victim.state = 'tumbled';
-    victim.stateTimer = 1.35;
+    victim.stateTimer = 1.25;
     victim.dominoCooldown = 1.7;
     const pushDir = Math.abs(dirX) > 0.15 ? Math.sign(dirX) : (this.rng() < 0.5 ? -1 : 1);
-    victim.vx = clamp(pushDir * (1.2 + this.rng() * 0.65), -3.0, 3.0);
-    victim.vz = Math.min(victim.vz * 0.3, -1.2);
-    victim.vy = 7.0 + this.rng() * 1.6;
+    const maxDominoVx = 7.5 / WORLD_HALF_WIDTH;
+    victim.vx = clamp((pushDir * (4.8 + this.rng() * 2.4)) / WORLD_HALF_WIDTH, -maxDominoVx, maxDominoVx);
+    victim.vz = Math.min(victim.vz * 0.3, -1.0);
+    victim.vy = 6.8 + this.rng() * 1.5;
     victim.y = 0.12;
     victim.tumbleSpin = pushDir * (10 + this.rng() * 4);
     victim.lastTumbledBySlot = tumbler.lastTumbledBySlot;

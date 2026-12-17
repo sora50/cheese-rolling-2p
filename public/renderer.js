@@ -9,7 +9,7 @@
  */
 
 import * as THREE from './vendor/three.min.js';
-import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=8';
+import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=9';
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -629,9 +629,9 @@ export class HillRenderer {
     sun.shadow.mapSize.height = 1024;
     sun.shadow.camera.near = 4;
     sun.shadow.camera.far = 68;
-    sun.shadow.camera.left = -14;
-    sun.shadow.camera.right = 14;
-    sun.shadow.camera.top = 20;
+    sun.shadow.camera.left = -18;
+    sun.shadow.camera.right = 18;
+    sun.shadow.camera.top = 22;
     sun.shadow.camera.bottom = -22;
     sun.shadow.bias = -0.0006;
     this.scene.add(sun);
@@ -971,24 +971,24 @@ export class HillRenderer {
   renderIdle(dt) {
     this.idleScrollZ += dt * 10.5;
     const z = this.idleScrollZ;
-    // Centered neatly so no stray runner arms poke out behind the home card
+    // Centered neatly inside the wide 15.2m meadow so no stray arms poke out
     const demoHumans = [
-      { id: 101, x: -0.44, z: z - 4.4, y: 0, s: 'chasing', r: 0, ph: z * 1.15, c: { shirt: '#d93b3b', shorts: '#3b4252', skin: '#e8b88a', hair: '#7c4a21', hat: 'none' } },
-      { id: 102, x: -0.15, z: z - 3.8, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 1.5, c: { shirt: '#2b6cb0', shorts: '#1e293b', skin: '#f5cfa0', hair: '#d4b46a', hat: 'none' } },
-      { id: 103, x: 0.16, z: z - 4.5, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 3.0, c: { shirt: '#2f855a', shorts: '#3e2723', skin: '#f0c090', hair: '#5a3820', hat: 'none' } },
-      { id: 104, x: 0.44, z: z - 3.9, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 4.4, c: { shirt: '#1f2937', shorts: '#334155', skin: '#f4c79c', hair: '#18181b', hat: 'none' } },
+      { id: 101, x: -0.30, z: z - 4.4, y: 0, s: 'chasing', r: 0, ph: z * 1.15, c: { shirt: '#d93b3b', shorts: '#3b4252', skin: '#e8b88a', hair: '#7c4a21', hat: 'none' } },
+      { id: 102, x: -0.10, z: z - 3.8, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 1.5, c: { shirt: '#2b6cb0', shorts: '#1e293b', skin: '#f5cfa0', hair: '#d4b46a', hat: 'none' } },
+      { id: 103, x: 0.11, z: z - 4.5, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 3.0, c: { shirt: '#2f855a', shorts: '#3e2723', skin: '#f0c090', hair: '#5a3820', hat: 'none' } },
+      { id: 104, x: 0.30, z: z - 3.9, y: 0, s: 'chasing', r: 0, ph: z * 1.15 + 4.4, c: { shirt: '#1f2937', shorts: '#334155', skin: '#f4c79c', hair: '#18181b', hat: 'none' } },
     ];
     const fakeState = {
       so: 1,
       ph: 'idle',
       p: [
-        { s: 0, x: Math.sin(z * 0.08) * 0.22, z, y: 0, sp: z * 2.8, tl: Math.cos(z * 0.08) * 0.24, al: 1, md: 0, bs: 0, st: 0, vz: 14, jy: 0 },
+        { s: 0, x: Math.sin(z * 0.06) * 0.15, z, y: 0, sp: z * 2.8, tl: Math.cos(z * 0.06) * 0.24, al: 1, md: 0, bs: 0, st: 0, vz: 14, jy: 0 },
       ],
       h: demoHumans,
       o: [
-        [901, 'hay', 0.16, Math.floor(z / 28) * 28 + 22, 0, 0],
-        [902, 'log', -0.32, Math.floor(z / 28) * 28 + 34, 1, 0],
-        [903, 'bush', 0.42, Math.floor(z / 28) * 28 + 46, 2, 0],
+        [901, 'hay', 0.14, Math.floor(z / 44) * 44 + 26, 0, 0],
+        [902, 'log', -0.26, Math.floor(z / 44) * 44 + 48, 1, 0],
+        [903, 'bush', 0.32, Math.floor(z / 44) * 44 + 70, 2, 0],
       ],
     };
     this.render(fakeState, 0, dt);
@@ -1183,8 +1183,8 @@ export class HillRenderer {
 
     // 6. Camera: 30% Sky / 70% Hillside Golden Framing (or Dramatic Capture Zoom!)
     const isCaptureCam = (state.ph === 'capturing' || state.ph === 'finished') && Boolean(state.cp);
-    const targetCamX = focus.x * WORLD_HALF_WIDTH * 0.44;
-    this.camX = lerp(this.camX, targetCamX, clamp(dt * 7.5, 0, 1));
+    const targetCamX = focus.x * WORLD_HALF_WIDTH * 0.68;
+    this.camX = lerp(this.camX, targetCamX, clamp(dt * 6.5, 0, 1));
 
     const targetFov = isCaptureCam
       ? 48
@@ -1208,7 +1208,7 @@ export class HillRenderer {
     const basePosX = this.camX + shakeX;
     const basePosY = 9.2 + focus.y * 0.10 + shakeY;
     const basePosZ = 13.2;
-    const baseLookX = focus.x * WORLD_HALF_WIDTH * 0.48;
+    const baseLookX = focus.x * WORLD_HALF_WIDTH * 0.72;
     const baseLookY = -6.3;
     const baseLookZ = -10.0;
 
