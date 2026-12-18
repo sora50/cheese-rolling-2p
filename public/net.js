@@ -1,12 +1,13 @@
 /**
- * Serverless P2P WebRTC Multiplayer Transport (PeerJS DataChannel) — v8
+ * Serverless P2P WebRTC Multiplayer Transport (PeerJS DataChannel) — v12
  *
+ * - Supports both 'classic' (通常) and 'fragile' (欠けチーズ耐久) modes in 1P Solo & 2P Online!
  * - Pure Solo Mode: 1-cheese survival launching straight from 'wait_input' on first touch
- * - Online 2P Mode: Host (1P) creates 4-char room code (`chz2p-<CODE>`) and runs authoritative
- *   30Hz CheeseMatch simulation via real-time fixed-timestep accumulator (zero wall-clock drift)
+ * - Online 2P Mode: Host (1P) creates 4-char room code (`chz2p-<CODE>`), selects game mode,
+ *   and runs authoritative 30Hz CheeseMatch simulation via real-time fixed-timestep accumulator
  */
 
-import { CheeseMatch, DT } from './engine.js?v=11';
+import { CheeseMatch, DT } from './engine.js?v=12';
 
 const PEER_PREFIX = 'chz2p-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -36,6 +37,10 @@ function cleanName(raw, fallback) {
   return trimmed || fallback;
 }
 
+function cleanMode(raw) {
+  return raw === 'fragile' ? 'fragile' : 'classic';
+}
+
 export class P2PNetworkClient {
   constructor(onMessage) {
     this.onMessage = onMessage;
@@ -43,6 +48,7 @@ export class P2PNetworkClient {
     this.conn = null;
     this.role = null; // 'host' | 'guest' | 'solo'
     this.roomCode = null;
+    this.gameMode = 'classic'; // 'classic' | 'fragile'
 
     // Host authoritative state
     this.slots = [null, null]; // { name, ready }
@@ -112,7 +118,7 @@ export class P2PNetworkClient {
     this.stats = { wins: [0, 0], bestDistance: 0, bestHolder: '', matchesPlayed: 0 };
   }
 
-  createRoom(name, retryCount = 0) {
+  createRoom(name, mode = 'classic', retryCount = 0) {
     this._cleanup();
     if (typeof window.Peer !== 'function') {
       this._emitLocal({ type: 'error', message: '通信ライブラリの読み込みに失敗しました。ページを再読み込みしてください。' });
@@ -123,6 +129,7 @@ export class P2PNetworkClient {
     const peerId = `${PEER_PREFIX}${code}`;
     this.role = 'host';
     this.roomCode = code;
+    this.gameMode = cleanMode(mode);
     this.slots = [
       { name: cleanName(name, 'レッドチーズ'), ready: false },
       null,
@@ -178,7 +185,7 @@ export class P2PNetworkClient {
     peer.on('error', (err) => {
       if (this.peer !== peer) return;
       if (err && err.type === 'unavailable-id' && retryCount < 4) {
-        this.createRoom(name, retryCount + 1);
+        this.createRoom(name, this.gameMode, retryCount + 1);
         return;
       }
       this._cleanup();
@@ -249,6 +256,9 @@ export class P2PNetworkClient {
           this.lastPongAt = Date.now();
           return;
         }
+        if (msg.type === 'room_state' && msg.gameMode) {
+          this.gameMode = cleanMode(msg.gameMode);
+        }
         this._emitLocal(msg);
       });
 
@@ -287,16 +297,33 @@ export class P2PNetworkClient {
     });
   }
 
-  startSolo(name) {
+  startSolo(name, mode = 'classic') {
     this._cleanup();
     this.role = 'solo';
     this.roomCode = 'SOLO';
+    this.gameMode = cleanMode(mode);
     this.slots = [
       { name: cleanName(name, 'チーズ'), ready: false },
       null,
     ];
-    this._emitLocal({ type: 'joined', code: 'SOLO', slot: 0, solo: true });
+    this._emitLocal({ type: 'joined', code: 'SOLO', slot: 0, solo: true, gameMode: this.gameMode });
     this._startHostMatch();
+  }
+
+  setGameMode(mode) {
+    const next = cleanMode(mode);
+    if (this.role === 'solo') {
+      this.gameMode = next;
+      return;
+    }
+    if (this.role !== 'host') return;
+    if (this.match && this.match.phase !== 'finished') return;
+    if (this.gameMode === next) return;
+    this.gameMode = next;
+    // Reset ready flags cleanly whenever host switches rule mode so both players confirm
+    if (this.slots[0]) this.slots[0].ready = false;
+    if (this.slots[1]) this.slots[1].ready = false;
+    this._broadcast(this._buildRoomState());
   }
 
   leaveRoom() {
@@ -364,6 +391,7 @@ export class P2PNetworkClient {
     return {
       type: 'room_state',
       code: this.roomCode,
+      gameMode: this.gameMode,
       inMatch: Boolean(this.match && this.match.phase !== 'finished'),
       players: this.slots.map((m, idx) =>
         m
@@ -447,21 +475,25 @@ export class P2PNetworkClient {
     this._stopLoop();
 
     const isSolo = this.role === 'solo';
+    const fragile = this.gameMode === 'fragile';
     if (isSolo) {
       if (!this.slots[0]) return;
       this.slots[0].ready = false;
       this.match = new CheeseMatch(
         [{ name: this.slots[0].name }],
-        { soloSingleCheese: true }
+        { soloSingleCheese: true, fragile }
       );
     } else {
       if (!this.slots[0] || !this.slots[1]) return;
       this.slots[0].ready = false;
       this.slots[1].ready = false;
-      this.match = new CheeseMatch([
-        { name: this.slots[0].name },
-        { name: this.slots[1].name },
-      ]);
+      this.match = new CheeseMatch(
+        [
+          { name: this.slots[0].name },
+          { name: this.slots[1].name },
+        ],
+        { fragile }
+      );
     }
 
     this._broadcast({

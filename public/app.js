@@ -1,6 +1,6 @@
-import { HillRenderer } from './renderer.js?v=11';
-import { SoundEngine } from './audio.js?v=11';
-import { P2PNetworkClient } from './net.js?v=11';
+import { HillRenderer } from './renderer.js?v=12';
+import { SoundEngine } from './audio.js?v=12';
+import { P2PNetworkClient } from './net.js?v=12';
 
 const STORAGE_KEY = 'cheese_rolling_records_v1';
 
@@ -12,13 +12,23 @@ function loadRecords() {
       return {
         name: parsed.name || '',
         bestDistance: Number(parsed.bestDistance) || 0,
+        bestFragileDistance: Number(parsed.bestFragileDistance) || 0,
         wins: Number(parsed.wins) || 0,
         losses: Number(parsed.losses) || 0,
         maxBlocks: Number(parsed.maxBlocks) || 0,
+        lastMode: parsed.lastMode === 'fragile' ? 'fragile' : 'classic',
       };
     }
   } catch {}
-  return { name: '', bestDistance: 0, wins: 0, losses: 0, maxBlocks: 0 };
+  return {
+    name: '',
+    bestDistance: 0,
+    bestFragileDistance: 0,
+    wins: 0,
+    losses: 0,
+    maxBlocks: 0,
+    lastMode: 'classic',
+  };
 }
 
 function saveRecords(rec) {
@@ -34,6 +44,7 @@ function lerp(a, b, t) {
 class CheeseRollingApp {
   constructor() {
     this.records = loadRecords();
+    this.selectedMode = this.records.lastMode || 'classic'; // 'classic' | 'fragile'
     this.sound = new SoundEngine();
     this.renderer = new HillRenderer(document.getElementById('game-canvas'));
     this.net = new P2PNetworkClient((msg) => this._handleServerMsg(msg));
@@ -66,6 +77,7 @@ class CheeseRollingApp {
     this.keys = new Set();
 
     this._bindDom();
+    this._applyHomeModeUi();
     this._renderPersonalStats();
     this._updateMuteIcons();
     this._setupJoystickControls();
@@ -95,10 +107,14 @@ class CheeseRollingApp {
       hud: $('hud'),
       inputName: $('input-name'),
       inputCode: $('input-code'),
+      modeClassic: $('mode-classic'),
+      modeFragile: $('mode-fragile'),
+      modeDesc: $('mode-desc'),
       btnCreate: $('btn-create'),
       btnJoin: $('btn-join'),
       btnSolo: $('btn-solo'),
       homeError: $('home-error'),
+      statBestLabel: $('stat-best-label'),
       statBest: $('stat-best'),
       statRecord: $('stat-record'),
       statBlocks: $('stat-blocks'),
@@ -106,6 +122,8 @@ class CheeseRollingApp {
       btnLobbyMute: $('btn-lobby-mute'),
       btnHudMute: $('btn-hud-mute'),
       lobbyCode: $('lobby-code'),
+      lobbyModeClassic: $('lobby-mode-classic'),
+      lobbyModeFragile: $('lobby-mode-fragile'),
       btnShare: $('btn-share'),
       btnCopy: $('btn-copy'),
       copyFeedback: $('copy-feedback'),
@@ -148,12 +166,29 @@ class CheeseRollingApp {
     this.el.inputName.value = this.records.name;
     this.el.inputName.addEventListener('change', () => this._saveName());
 
+    const onSelectHomeMode = (mode) => {
+      this.selectedMode = mode === 'fragile' ? 'fragile' : 'classic';
+      this.records.lastMode = this.selectedMode;
+      saveRecords(this.records);
+      this._applyHomeModeUi();
+      this._renderPersonalStats();
+    };
+    this.el.modeClassic.addEventListener('click', () => onSelectHomeMode('classic'));
+    this.el.modeFragile.addEventListener('click', () => onSelectHomeMode('fragile'));
+
+    this.el.lobbyModeClassic.addEventListener('click', () => {
+      if (this.mySlot === 0) this.net.setGameMode('classic');
+    });
+    this.el.lobbyModeFragile.addEventListener('click', () => {
+      if (this.mySlot === 0) this.net.setGameMode('fragile');
+    });
+
     this.el.btnCreate.addEventListener('click', () => {
       this.sound.unlock();
       this._saveName();
       this._hideHomeError();
       this._setConnectingState(true, 'ルーム作成中...');
-      this.net.createRoom(this.records.name);
+      this.net.createRoom(this.records.name, this.selectedMode);
     });
 
     this.el.btnJoin.addEventListener('click', () => {
@@ -174,7 +209,7 @@ class CheeseRollingApp {
       this._saveName();
       this._hideHomeError();
       this.isSolo = true;
-      this.net.startSolo(this.records.name);
+      this.net.startSolo(this.records.name, this.selectedMode);
     });
 
     this.el.btnLeave.addEventListener('click', () => {
@@ -234,6 +269,15 @@ class CheeseRollingApp {
     });
   }
 
+  _applyHomeModeUi() {
+    const isFragile = this.selectedMode === 'fragile';
+    this.el.modeClassic.classList.toggle('active', !isFragile);
+    this.el.modeFragile.classList.toggle('active', isFragile);
+    this.el.modeDesc.textContent = isFragile
+      ? '岩・丸太・体当たりで欠けていき、粉々で即終了！'
+      : '障害物を避けて追っ手を振り切れ！';
+  }
+
   _setConnectingState(busy, label) {
     this.el.btnCreate.disabled = busy;
     this.el.btnJoin.disabled = busy;
@@ -246,7 +290,10 @@ class CheeseRollingApp {
   }
 
   _renderPersonalStats() {
-    this.el.statBest.textContent = `${Math.round(this.records.bestDistance)} m`;
+    const isFragile = this.selectedMode === 'fragile';
+    this.el.statBestLabel.textContent = isFragile ? '欠けベスト' : '通常ベスト';
+    const best = isFragile ? this.records.bestFragileDistance : this.records.bestDistance;
+    this.el.statBest.textContent = `${Math.round(best)} m`;
     this.el.statRecord.textContent = `${this.records.wins}勝 ${this.records.losses}敗`;
     this.el.statBlocks.textContent = `${this.records.maxBlocks} 回`;
   }
@@ -399,12 +446,10 @@ class CheeseRollingApp {
       this._setScreen('playing');
 
       if (msg.snapshot.ph === 'wait_input') {
-        // Pure Solo instant-start mode (matches Runaway Cheese!): first touch launches right away
         this.swipeHintTimer = 0;
         this.el.swipeHint.hidden = true;
         this.el.startPrompt.hidden = false;
       } else {
-        // Online 2P synchronized countdown
         this.swipeHintTimer = 3.5;
         this.el.startPrompt.hidden = true;
         this.el.swipeHint.hidden = true;
@@ -433,6 +478,13 @@ class CheeseRollingApp {
 
   _updateLobbyUi(state) {
     const bothConnected = state.players[0].connected && state.players[1].connected;
+    const isFragile = state.gameMode === 'fragile';
+    const isHost = this.mySlot === 0;
+
+    this.el.lobbyModeClassic.classList.toggle('active', !isFragile);
+    this.el.lobbyModeFragile.classList.toggle('active', isFragile);
+    this.el.lobbyModeClassic.disabled = !isHost;
+    this.el.lobbyModeFragile.disabled = !isHost;
 
     for (let i = 0; i < 2; i++) {
       const p = state.players[i];
@@ -467,7 +519,9 @@ class CheeseRollingApp {
 
     this.el.btnReady.disabled = !bothConnected;
     this.el.lobbyHint.textContent = bothConnected
-      ? '2人とも「準備OK！」を押すとスタートします'
+      ? (isFragile
+          ? '欠けチーズルール：先に捕まるか粉々になった方が負け！'
+          : '2人とも「準備OK！」を押すとスタートします')
       : '招待URLをもう1台のiPhoneで開くと参加できます';
     this._updateReadyButton();
   }
@@ -525,6 +579,13 @@ class CheeseRollingApp {
           this.renderer.triggerShake(7, 0.20);
           this.sound.playRockHit();
         }
+      } else if (ev.type === 'cheese_chip') {
+        const chunks = Math.max(4, Math.min(11, Math.round((ev.dmg || 20) / 4.2)));
+        this.renderer.spawnCheeseChunks(ev.x, ev.z, ev.y || 0.35, chunks, false);
+        if (ev.slot === this.mySlot) {
+          this.renderer.triggerShake(ev.dmg >= 28 ? 9 : 6, 0.22);
+          this.sound.playCheeseChip(ev.dmg >= 28);
+        }
       } else if (ev.type === 'cheese_bounce') {
         this.renderer.spawnBurst(ev.x, ev.z, 0.45, '#fef08a', 7, 1.5);
         if (ev.slot === this.mySlot) {
@@ -560,6 +621,27 @@ class CheeseRollingApp {
           this.renderer.spawnPopup('DOMINO!!', ev.x, ev.z, '#ffd23f', 1.18);
           this.sound.playHumanBlock();
         }
+      } else if (ev.type === 'player_shattered') {
+        this.renderer.spawnCheeseChunks(ev.x, ev.z, ev.y || 0.35, 32, true);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.35, '#fef08a', 12, 2.0);
+        this.renderer.triggerShake(13, 0.36);
+        this.sound.playCheeseShatter();
+        if (ev.lastSpurt) {
+          this.el.hudPhasePill.hidden = false;
+          this.sound.startBgm(true);
+          if (ev.winnerSlot === this.mySlot) {
+            this._showCenterBanner('💥 相手が粉々！勝利確定！\nラストスパートで記録を伸ばせ！', true, 2.2);
+          } else {
+            this._showCenterBanner('💥 粉々になった！\n勝者のラストスパートを観戦中', true, 2.2);
+            this.el.spectateBanner.hidden = false;
+            this.el.spectateText.textContent = `観戦中 — あなたの記録 ${Math.round(ev.distance)} m`;
+          }
+        } else {
+          this._hideJoystick();
+          this.el.dangerVignette.classList.remove('warn');
+          this.el.swipeHint.hidden = true;
+          this.el.startPrompt.hidden = true;
+        }
       } else if (ev.type === 'player_caught') {
         this.renderer.triggerShake(10, 0.28);
         this.sound.playCaught();
@@ -574,7 +656,6 @@ class CheeseRollingApp {
             this.el.spectateText.textContent = `観戦中 — あなたの記録 ${Math.round(ev.distance)} m`;
           }
         } else {
-          // Final capture -> clear joystick & danger glow for the 0.95s close-up celebration zoom!
           this._hideJoystick();
           this.el.dangerVignette.classList.remove('warn');
           this.el.swipeHint.hidden = true;
@@ -593,13 +674,21 @@ class CheeseRollingApp {
     this.el.btnBackLobby.textContent = summary.solo || this.isSolo ? 'ホームへ戻る' : 'ロビーへ戻る';
 
     const isSolo = Boolean(summary.solo) || this.isSolo;
+    const isFragile = Boolean(summary.fragile);
     const me = summary.players[this.mySlot] || summary.players[0];
 
     let isNewBest = false;
     if (me) {
-      if (me.distance > this.records.bestDistance) {
-        this.records.bestDistance = me.distance;
-        isNewBest = true;
+      if (isFragile) {
+        if (me.distance > this.records.bestFragileDistance) {
+          this.records.bestFragileDistance = me.distance;
+          isNewBest = true;
+        }
+      } else {
+        if (me.distance > this.records.bestDistance) {
+          this.records.bestDistance = me.distance;
+          isNewBest = true;
+        }
       }
       if (me.blocks > this.records.maxBlocks) {
         this.records.maxBlocks = me.blocks;
@@ -617,19 +706,34 @@ class CheeseRollingApp {
     this.el.newRecordBadge.hidden = !isNewBest;
 
     if (isSolo) {
-      // Clean Runaway Cheese single-cheese result dialog!
       this.el.resultPlayers.hidden = true;
       this.el.resRoomRow.hidden = true;
+      const shattered = me && me.endReason === 'shattered';
       if (isNewBest && me && me.distance >= 10) {
         this.sound.playVictory();
-        this.el.resultCrown.textContent = '🏆 自己ベスト更新！';
+        this.el.resultCrown.textContent = shattered
+          ? '🏆 新記録！（💥 粉々になった）'
+          : isFragile
+            ? '🏆 欠けチーズ 新記録！'
+            : '🏆 自己ベスト更新！';
       } else {
-        this.el.resultCrown.textContent = '🧀 記録';
+        this.el.resultCrown.textContent = shattered
+          ? '💥 粉々になった！'
+          : isFragile
+            ? '🧀 捕まった（欠けチーズ）'
+            : '🧀 記録';
       }
-      this.el.resultSub.textContent =
-        me && me.blocks > 0
-          ? `追っ手ブロック ${me.blocks} 回！ナイス誘導！`
-          : '障害物の裏に追っ手を誘導して距離を伸ばそう！';
+      if (shattered) {
+        this.el.resultSub.textContent =
+          me.blocks > 0
+            ? `岩や丸太を避けて守ろう！（ブロック ${me.blocks} 回）`
+            : '岩・丸太・柵への激突を避けてチーズを守り抜こう！';
+      } else {
+        this.el.resultSub.textContent =
+          me && me.blocks > 0
+            ? `追っ手ブロック ${me.blocks} 回！ナイス誘導！`
+            : '障害物の裏に追っ手を誘導して距離を伸ばそう！';
+      }
       return;
     }
 
@@ -642,14 +746,23 @@ class CheeseRollingApp {
     if (myWon) {
       this.sound.playVictory();
       this.el.resultCrown.textContent = '🏆 あなたの勝ち！';
-      const margin = Math.max(0, Math.round((me?.distance || 0) - (rival?.distance || 0)));
-      this.el.resultSub.textContent =
-        margin > 0
-          ? `ライバルより +${margin}m 先まで逃げ切って勝利！`
-          : 'ライバルより長く逃げ切って勝利！';
+      if (rival && rival.endReason === 'shattered') {
+        this.el.resultSub.textContent = 'ライバルのチーズが粉々になって勝利！';
+      } else {
+        const margin = Math.max(0, Math.round((me?.distance || 0) - (rival?.distance || 0)));
+        this.el.resultSub.textContent =
+          margin > 0
+            ? `ライバルより +${margin}m 先まで逃げ切って勝利！`
+            : 'ライバルより長く逃げ切って勝利！';
+      }
     } else {
-      this.el.resultCrown.textContent = `🧀 ${winner ? winner.name : '相手'} の勝ち`;
-      this.el.resultSub.textContent = '障害物をうまく使って追っ手を転ばせよう！';
+      const iShattered = me && me.endReason === 'shattered';
+      this.el.resultCrown.textContent = iShattered
+        ? `💥 粉々になった！ — ${winner ? winner.name : '相手'} の勝ち`
+        : `🧀 ${winner ? winner.name : '相手'} の勝ち`;
+      this.el.resultSub.textContent = iShattered
+        ? '岩や体当たりで欠けすぎないようライン取りしよう！'
+        : '障害物をうまく使って追っ手を転ばせよう！';
     }
 
     summary.players.forEach((p, idx) => {
@@ -657,7 +770,10 @@ class CheeseRollingApp {
       this.el.resCards[idx].classList.toggle('winner', p.won);
       this.el.resNames[idx].textContent = p.name + (idx === this.mySlot ? ' (あなた)' : '');
       this.el.resDists[idx].textContent = `${Math.round(p.distance)} m`;
-      this.el.resMetas[idx].textContent = `ブロック ${p.blocks} / 体当たり ${p.bumps}`;
+      const reasonTag = p.endReason === 'shattered' ? '💥粉々' : '🏃捕獲';
+      this.el.resMetas[idx].textContent = isFragile
+        ? `${reasonTag} / ブロック ${p.blocks}`
+        : `ブロック ${p.blocks} / 体当たり ${p.bumps}`;
     });
 
     if (stats) {
@@ -841,7 +957,9 @@ class CheeseRollingApp {
     if (rival && !state.so) {
       this.el.hudRival.hidden = false;
       if (!rival.al) {
-        this.el.hudRival.textContent = `相手捕獲 (${Math.floor(rival.cz)}m)`;
+        this.el.hudRival.textContent = rival.sh
+          ? `相手粉々 (${Math.floor(rival.cz)}m)`
+          : `相手捕獲 (${Math.floor(rival.cz)}m)`;
       } else {
         const diff = Math.round(rival.z - me.z);
         if (diff === 0) {
@@ -929,10 +1047,14 @@ class CheeseRollingApp {
         }
       }
 
-      // Soft translucent dust/grass puffs ONLY on hard carving turns or mud/bush (zero marble spam!)
+      // Soft translucent dust puffs + diegetic crumbling warning flakes when critically chipped (hp <= 30)!
       if (this.mode === 'playing' && (interp.ph === 'playing' || interp.ph === 'last_spurt')) {
         for (const pl of interp.p) {
-          if (!pl.al || pl.y >= 0.08) continue;
+          if (!pl.al) continue;
+          if (interp.fg && pl.hp <= 30 && Math.random() < 0.085) {
+            this.renderer.spawnCheeseChunks(pl.x, pl.z - 0.14, pl.y + 0.24, 1, false);
+          }
+          if (pl.y >= 0.08) continue;
           if ((pl.md || pl.bs) && Math.random() < 0.16) {
             const ptCol = pl.md ? '#7c4d2b' : '#efc72c';
             this.renderer.spawnBurst(pl.x, pl.z - 0.3, 0.06, ptCol, 1, 0.45);

@@ -9,7 +9,7 @@
  */
 
 import * as THREE from './vendor/three.min.js';
-import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=11';
+import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=12';
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -210,6 +210,94 @@ function createHayTexture() {
 
 // ---------- Stylized 3D Models ----------
 
+function buildChippedExtrudeGeo(stageIdx, radius, thickness) {
+  const shape = new THREE.Shape();
+  const r = stageIdx === 1 ? radius : stageIdx === 2 ? radius * 0.96 : stageIdx === 3 ? radius * 0.93 : radius * 0.88;
+  const t = stageIdx === 1 ? thickness * 0.97 : stageIdx === 2 ? thickness * 0.92 : stageIdx === 3 ? thickness * 0.86 : thickness * 0.78;
+  const pts = [];
+
+  const pushArc = (a0, a1, steps) => {
+    for (let i = 0; i <= steps; i++) {
+      const a = a0 + ((a1 - a0) * i) / steps;
+      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+  };
+
+  if (stageIdx === 1) {
+    // Stage 1: 1 crisp jagged bite missing (~60 deg)
+    pushArc(1.20, Math.PI * 2 + 0.15, 28);
+    pts.push([Math.cos(0.38) * r * 0.62, Math.sin(0.38) * r * 0.62]);
+    pts.push([Math.cos(0.68) * r * 0.42, Math.sin(0.68) * r * 0.42]);
+    pts.push([Math.cos(0.96) * r * 0.64, Math.sin(0.96) * r * 0.64]);
+  } else if (stageIdx === 2) {
+    // Stage 2: 2 opposite jagged bites missing (~68 deg + ~60 deg) -> visibly chipped from every spin angle!
+    pushArc(1.25, 3.15, 16);
+    pts.push([Math.cos(3.42) * r * 0.58, Math.sin(3.42) * r * 0.58]);
+    pts.push([Math.cos(3.74) * r * 0.34, Math.sin(3.74) * r * 0.34]);
+    pts.push([Math.cos(4.02) * r * 0.62, Math.sin(4.02) * r * 0.62]);
+    pushArc(4.25, Math.PI * 2 + 0.05, 16);
+    pts.push([Math.cos(0.35) * r * 0.55, Math.sin(0.35) * r * 0.55]);
+    pts.push([Math.cos(0.66) * r * 0.30, Math.sin(0.66) * r * 0.30]);
+    pts.push([Math.cos(0.98) * r * 0.56, Math.sin(0.98) * r * 0.56]);
+  } else if (stageIdx === 3) {
+    // Stage 3: Crumbled half-wheel (~192 deg arc + zig-zag snapped fracture across center)
+    pushArc(0.15, 3.50, 22);
+    pts.push([-r * 0.52, -r * 0.14]);
+    pts.push([-r * 0.16, r * 0.06]);
+    pts.push([r * 0.22, -r * 0.10]);
+    pts.push([r * 0.58, r * 0.04]);
+  } else {
+    // Stage 4 (Critical): Tiny ragged final wedge (~118 deg)
+    pushArc(0.25, 2.30, 16);
+    pts.push([-r * 0.28, r * 0.34]);
+    pts.push([-r * 0.04, r * 0.04]);
+    pts.push([r * 0.32, r * 0.18]);
+    pts.push([r * 0.56, r * 0.06]);
+  }
+
+  shape.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    shape.lineTo(pts[i][0], pts[i][1]);
+  }
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: t,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.012,
+    bevelSegments: 2,
+    curveSegments: 1,
+  });
+  geo.translate(0, 0, -t * 0.5);
+  geo.rotateY(Math.PI / 2);
+
+  // Vertex colors contrast rich orange wax rind vs bright pale creamy snapped interior!
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const rindCol = new THREE.Color(0xe39e35);
+  const faceCol = new THREE.Color(0xf6d475);
+  const cutCol = new THREE.Color(0xfff5be);
+  const halfT = t * 0.44;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const rad = Math.hypot(vy, vz);
+    const c = rad >= r * 0.90
+      ? rindCol
+      : Math.abs(vx) >= halfT
+        ? faceCol
+        : cutCol;
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildCheeseMesh(slot, textures) {
   const group = new THREE.Group();
   const isRed = slot === 0;
@@ -217,8 +305,10 @@ function buildCheeseMesh(slot, textures) {
   // Chunky, appetizing Double Gloucester wheel silhouette (reads cleanly even straight from behind!)
   const radius = 0.37;
   const thickness = 0.175;
-  const geo = new THREE.CylinderGeometry(radius, radius, thickness, 32, 1);
-  geo.rotateZ(Math.PI / 2);
+
+  const wheel = new THREE.Group();
+  wheel.position.y = radius;
+  group.add(wheel);
 
   const sideMat = new THREE.MeshStandardMaterial({
     map: isRed ? textures.cheeseRindSolo : textures.cheeseRindBlue,
@@ -230,14 +320,21 @@ function buildCheeseMesh(slot, textures) {
     roughness: 0.44,
     metalness: 0.02,
   });
+  const chippedMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.45,
+    metalness: 0.02,
+  });
 
-  const wheel = new THREE.Mesh(geo, [sideMat, faceMat, faceMat]);
-  wheel.castShadow = true;
-  wheel.receiveShadow = true;
-  wheel.position.y = radius;
-  group.add(wheel);
+  // Stage 0: Full smooth intact Double Gloucester wheel + rounded bevel rims
+  const stage0 = new THREE.Group();
+  const geo = new THREE.CylinderGeometry(radius, radius, thickness, 32, 1);
+  geo.rotateZ(Math.PI / 2);
+  const fullMesh = new THREE.Mesh(geo, [sideMat, faceMat, faceMat]);
+  fullMesh.castShadow = true;
+  fullMesh.receiveShadow = true;
+  stage0.add(fullMesh);
 
-  // Smooth rounded bevel rims
   const rimGeo = new THREE.TorusGeometry(radius - 0.022, 0.028, 12, 32);
   rimGeo.rotateY(Math.PI / 2);
   const rimMat = new THREE.MeshStandardMaterial({
@@ -248,7 +345,20 @@ function buildCheeseMesh(slot, textures) {
   rimL.position.set(-thickness * 0.46, 0, 0);
   const rimR = new THREE.Mesh(rimGeo, rimMat);
   rimR.position.set(thickness * 0.46, 0, 0);
-  wheel.add(rimL, rimR);
+  stage0.add(rimL, rimR);
+  wheel.add(stage0);
+
+  // Stages 1..4: Pre-built 3D chipped cheese wedges (zero per-frame allocation!)
+  const stages = [stage0];
+  for (let s = 1; s <= 4; s++) {
+    const cGeo = buildChippedExtrudeGeo(s, radius, thickness);
+    const cMesh = new THREE.Mesh(cGeo, chippedMat);
+    cMesh.castShadow = true;
+    cMesh.receiveShadow = true;
+    cMesh.visible = false;
+    wheel.add(cMesh);
+    stages.push(cMesh);
+  }
 
   // Subtle colored ground ring used ONLY in 2-player online mode so 1P/2P stay unmistakable
   const ringGeo = new THREE.RingGeometry(0.35, 0.43, 28);
@@ -264,7 +374,7 @@ function buildCheeseMesh(slot, textures) {
   groundRing.visible = false;
   group.add(groundRing);
 
-  return { group, wheel, sideMat, faceMat, groundRing };
+  return { group, wheel, stages, sideMat, faceMat, chippedMat, groundRing };
 }
 
 function buildObstacleMesh(type, variant, shared) {
@@ -574,6 +684,7 @@ export class HillRenderer {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     this.particles = [];
+    this.chunks = [];
     this.popups = [];
     this.shakeTime = 0;
     this.shakeMag = 0;
@@ -798,6 +909,33 @@ export class HillRenderer {
       this.scene.add(sp);
       this.particleMeshes.push(sp);
     }
+
+    // 5. 3D Tumbling Golden Cheese Chunks & Shatter Shards (for Fragile Cheese Mode!)
+    const wedgeShape = new THREE.Shape();
+    wedgeShape.moveTo(0, 0);
+    wedgeShape.lineTo(0.15, 0.02);
+    wedgeShape.lineTo(0.08, 0.14);
+    wedgeShape.lineTo(-0.04, 0.09);
+    wedgeShape.closePath();
+    const chunkGeo = new THREE.ExtrudeGeometry(wedgeShape, {
+      depth: 0.09,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 1,
+    });
+    chunkGeo.center();
+    const chunkMatOuter = new THREE.MeshStandardMaterial({ color: 0xe6a135, roughness: 0.44 });
+    const chunkMatInner = new THREE.MeshStandardMaterial({ color: 0xfbe07e, roughness: 0.48 });
+
+    this.chunkMeshes = [];
+    for (let i = 0; i < 36; i++) {
+      const mesh = new THREE.Mesh(chunkGeo, i % 3 === 0 ? chunkMatOuter : chunkMatInner);
+      mesh.castShadow = true;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.chunkMeshes.push(mesh);
+    }
   }
 
   resetTrails() {
@@ -805,8 +943,10 @@ export class HillRenderer {
     this.camAnchorZ = null;
     this.captureBlend = 0;
     this.particles.length = 0;
+    this.chunks.length = 0;
     this.popups.length = 0;
     for (const m of this.particleMeshes) m.visible = false;
+    for (const m of this.chunkMeshes) m.visible = false;
   }
 
   resize() {
@@ -864,6 +1004,32 @@ export class HillRenderer {
     }
   }
 
+  spawnCheeseChunks(worldX, worldZ, worldY, count = 7, isShatter = false) {
+    for (let i = 0; i < count; i++) {
+      if (this.chunks.length >= this.chunkMeshes.length) this.chunks.shift();
+      const ang = Math.random() * Math.PI * 2;
+      const spdM = isShatter ? (1.4 + Math.random() * 5.2) : (1.2 + Math.random() * 3.6);
+      const maxLife = isShatter ? (2.4 + Math.random() * 1.0) : (0.95 + Math.random() * 0.55);
+      this.chunks.push({
+        x: worldX + (Math.random() - 0.5) * (0.28 / WORLD_HALF_WIDTH),
+        z: worldZ + (Math.random() - 0.5) * 0.28,
+        y: Math.max(0.14, worldY + Math.random() * 0.28),
+        vx: (Math.cos(ang) * spdM) / WORLD_HALF_WIDTH,
+        vz: Math.sin(ang) * spdM * 0.95 + (isShatter ? 2.4 : -1.2),
+        vy: isShatter ? (2.6 + Math.random() * 5.6) : (2.2 + Math.random() * 3.8),
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        rz: Math.random() * Math.PI * 2,
+        vrx: (Math.random() - 0.5) * 16,
+        vry: (Math.random() - 0.5) * 16,
+        vrz: (Math.random() - 0.5) * 16,
+        scale: isShatter ? (0.55 + Math.random() * 1.15) : (0.45 + Math.random() * 0.65),
+        life: maxLife,
+        maxLife,
+      });
+    }
+  }
+
   _updateEffects(dt) {
     if (this.shakeTime > 0) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
@@ -881,6 +1047,40 @@ export class HillRenderer {
       pt.z += pt.vz * dt;
       pt.vy -= 12 * dt;
       pt.y = Math.max(0, pt.y + pt.vy * dt);
+    }
+
+    for (let i = this.chunks.length - 1; i >= 0; i--) {
+      const ch = this.chunks[i];
+      ch.life -= dt;
+      if (ch.life <= 0) {
+        this.chunks.splice(i, 1);
+        continue;
+      }
+      ch.x += ch.vx * dt;
+      ch.z += ch.vz * dt;
+      ch.vy -= 16.5 * dt;
+      ch.y += ch.vy * dt;
+      ch.rx += ch.vrx * dt;
+      ch.ry += ch.vry * dt;
+      ch.rz += ch.vrz * dt;
+      if (ch.y <= 0.05) {
+        ch.y = 0.05;
+        if (Math.abs(ch.vy) > 1.2) {
+          ch.vy = -ch.vy * 0.42;
+          ch.vx *= 0.78;
+          ch.vz *= 0.78;
+          ch.vrx *= 0.75;
+          ch.vry *= 0.75;
+          ch.vrz *= 0.75;
+        } else {
+          ch.vy = 0;
+          ch.vx *= 0.88;
+          ch.vz *= 0.88;
+          ch.vrx *= 0.82;
+          ch.vry *= 0.82;
+          ch.vrz *= 0.82;
+        }
+      }
     }
 
     for (let i = this.popups.length - 1; i >= 0; i--) {
@@ -1020,17 +1220,26 @@ export class HillRenderer {
     this._updateTerrain(anchorZ, anchorHillY);
     this._updateFences(anchorZ, anchorHillY);
 
-    // 2. Chunky Banking 3D Cheeses + Silky Trails
+    // 2. Chunky Banking 3D Cheeses (with 5-stage 3D chipping!) + Silky Trails
     for (let i = 0; i < 2; i++) {
       const pl = state.p[i];
       const meshObj = this.cheeses[i];
-      if (!pl) {
+      if (!pl || pl.sh) {
         meshObj.group.visible = false;
         this.trails[i].reset();
         continue;
       }
       meshObj.group.visible = true;
       toLocal3D(pl.x, pl.z, pl.y, anchorZ, anchorHillY, meshObj.group.position);
+
+      // Select 3D chipped wheel stage from HP when Fragile mode is active
+      const hp = typeof pl.hp === 'number' ? pl.hp : 100;
+      const stage = state.fg
+        ? (hp > 94 ? 0 : hp > 72 ? 1 : hp > 48 ? 2 : hp > 26 ? 3 : 4)
+        : 0;
+      for (let s = 0; s < meshObj.stages.length; s++) {
+        meshObj.stages[s].visible = (s === stage);
+      }
 
       // Clean pure gold rind in Solo mode; colored competition stripes + subtle ground ring in 2P mode!
       const desiredMap = i === 0
@@ -1056,6 +1265,7 @@ export class HillRenderer {
       const tint = pl.md ? 0x9c7350 : 0xffffff;
       meshObj.sideMat.color.setHex(tint);
       meshObj.faceMat.color.setHex(tint);
+      meshObj.chippedMat.color.setHex(tint);
 
       this.trails[i].update(pl, anchorZ, anchorHillY);
     }
@@ -1165,7 +1375,7 @@ export class HillRenderer {
       }
     }
 
-    // 5. Update Soft Translucent Dust/Grass Puff Sprites
+    // 5. Update Soft Translucent Dust/Grass Puff Sprites + 3D Tumbling Cheese Chunks
     for (let i = 0; i < this.particleMeshes.length; i++) {
       const sp = this.particleMeshes[i];
       const pt = this.particles[i];
@@ -1182,13 +1392,28 @@ export class HillRenderer {
       sp.material.opacity = frac * 0.58;
     }
 
-    // 6. Camera: 30% Sky / 70% Hillside Golden Framing (or Dramatic Capture Zoom!)
+    for (let i = 0; i < this.chunkMeshes.length; i++) {
+      const cm = this.chunkMeshes[i];
+      const ch = this.chunks[i];
+      if (!ch) {
+        cm.visible = false;
+        continue;
+      }
+      cm.visible = true;
+      toLocal3D(ch.x, ch.z, ch.y, anchorZ, anchorHillY, cm.position);
+      cm.rotation.set(ch.rx, ch.ry, ch.rz);
+      const fadeScale = ch.scale * clamp(ch.life / 0.45, 0, 1);
+      cm.scale.setScalar(Math.max(0.01, fadeScale));
+    }
+
+    // 6. Camera: 30% Sky / 70% Hillside Golden Framing (or Dramatic Capture / Shatter Zoom!)
     const isCaptureCam = (state.ph === 'capturing' || state.ph === 'finished') && Boolean(state.cp);
+    const isShatterCam = isCaptureCam && state.cp.kind === 'shattered';
     const targetCamX = focus.x * WORLD_HALF_WIDTH * 0.68;
     this.camX = lerp(this.camX, targetCamX, clamp(dt * 6.5, 0, 1));
 
     const targetFov = isCaptureCam
-      ? 48
+      ? (isShatterCam ? 46 : 48)
       : 62 + clamp((focus.vz - 13) * 0.38, 0, 6) + (focus.jy > 0.2 ? 1.8 : 0);
     this.camFov = lerp(this.camFov, targetFov, clamp(dt * 5.5, 0, 1));
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
@@ -1221,16 +1446,29 @@ export class HillRenderer {
       const cy = this._tmpVec.y;
       const cz = this._tmpVec.z;
 
-      this.camera.position.set(
-        lerp(basePosX, cx + 1.5, t),
-        lerp(basePosY, cy + 1.55, t),
-        lerp(basePosZ, cz + 4.1, t)
-      );
-      this.camera.lookAt(
-        lerp(baseLookX, cx, t),
-        lerp(baseLookY, cy + 1.4, t),
-        lerp(baseLookZ, cz, t)
-      );
+      if (isShatterCam) {
+        this.camera.position.set(
+          lerp(basePosX, cx + 1.25, t),
+          lerp(basePosY, cy + 1.45, t),
+          lerp(basePosZ, cz + 3.6, t)
+        );
+        this.camera.lookAt(
+          lerp(baseLookX, cx, t),
+          lerp(baseLookY, cy + 0.35, t),
+          lerp(baseLookZ, cz, t)
+        );
+      } else {
+        this.camera.position.set(
+          lerp(basePosX, cx + 1.5, t),
+          lerp(basePosY, cy + 1.55, t),
+          lerp(basePosZ, cz + 4.1, t)
+        );
+        this.camera.lookAt(
+          lerp(baseLookX, cx, t),
+          lerp(baseLookY, cy + 1.4, t),
+          lerp(baseLookZ, cz, t)
+        );
+      }
     } else {
       this.captureBlend = 0;
       this.camera.position.set(basePosX, basePosY, basePosZ);

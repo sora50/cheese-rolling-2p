@@ -152,13 +152,14 @@ export class CheeseMatch {
     this.seed = Math.floor(Math.random() * 0xffffffff);
     this.rng = createRng(this.seed);
     this.solo = Boolean(options.soloSingleCheese);
+    this.fragile = Boolean(options.fragile);
 
     // Solo starts immediately in 'wait_input' (first touch launches straight away, zero countdown lag!)
     // Online 2P starts with a crisp synchronized 2.4s 3-2-1 countdown.
     this.phase = this.solo ? 'wait_input' : 'countdown';
     this.countdownTimer = this.solo ? 0 : 2.4;
     this.captureTimer = 0;
-    this.captureInfo = null; // { humanId, slot, x, z }
+    this.captureInfo = null; // { kind: 'caught'|'shattered', humanId, slot, x, z }
     this.elapsed = 0;
     this.lastSpurtTime = 0;
     this.winnerSlot = null;
@@ -197,6 +198,10 @@ export class CheeseMatch {
         bumpCooldown: 0,
         lastHitObsId: -1,
         hitObsCooldown: 0,
+        hp: 100,
+        chipCooldown: 0,
+        shattered: false,
+        endReason: null,
         alive: true,
         caughtAtZ: 0,
         caughtByHuman: null,
@@ -358,7 +363,7 @@ export class CheeseMatch {
       return this.getSnapshot();
     }
 
-    // Dramatic 0.95s close-up celebration right after final capture before showing Result dialog!
+    // Dramatic close-up celebration/shatter right after final knockout before showing Result dialog!
     if (this.phase === 'capturing') {
       this.captureTimer -= DT;
       const cap = this.captureInfo;
@@ -367,7 +372,7 @@ export class CheeseMatch {
           h.stridePhase += DT * 12;
           continue;
         }
-        // Gently clear other chasers off the winner's close-up celebration spot & settle airborne dives
+        // Gently clear other chasers off the winner/shatter close-up spot & settle airborne dives
         if (h.y > 0) h.y = Math.max(0, h.y - 7.5 * DT);
         if (h.state === 'diving') {
           h.state = 'recovery';
@@ -376,7 +381,7 @@ export class CheeseMatch {
           const dxM = (h.x - cap.x) * WORLD_HALF_WIDTH;
           const dzM = h.z - (cap.z - 0.35);
           const d = Math.hypot(dxM, dzM) || 0.01;
-          const minStage = 1.95;
+          const minStage = cap.kind === 'shattered' ? 2.45 : 1.95;
           if (d < minStage) {
             const push = (minStage - d) * 0.45;
             const nx = d > 0.05 ? dxM / d : (h.id % 2 === 0 ? 1 : -1);
@@ -426,10 +431,7 @@ export class CheeseMatch {
       if (obs.hitFlash > 0) obs.hitFlash = Math.max(0, obs.hitFlash - DT);
     }
 
-    // 1. Update Cheeses (Newtonian slope physics + weighty realistic lateral rolling inertia!)
-    const MAX_CHEESE_LAT_SPEED_M = 4.7; // realistic heavy wheel carve speed (m/s) -> must read obstacles ahead!
-    const MAX_CHEESE_VX = 6.8 / WORLD_HALF_WIDTH;
-
+    // 1. Update Cheeses (Newtonian slope physics + Fragile mode lightweight & lopsided instability!)
     for (const p of this.players) {
       if (!p.alive) continue;
 
@@ -437,10 +439,16 @@ export class CheeseMatch {
       if (p.mudTimer > 0) p.mudTimer = Math.max(0, p.mudTimer - DT);
       if (p.bushTimer > 0) p.bushTimer = Math.max(0, p.bushTimer - DT);
       if (p.bumpCooldown > 0) p.bumpCooldown = Math.max(0, p.bumpCooldown - DT);
+      if (p.chipCooldown > 0) p.chipCooldown = Math.max(0, p.chipCooldown - DT);
       if (p.hitObsCooldown > 0) {
         p.hitObsCooldown = Math.max(0, p.hitObsCooldown - DT);
         if (p.hitObsCooldown === 0) p.lastHitObsId = -1;
       }
+
+      // In Fragile mode, missing chunks make the cheese lighter, twitchier, & lopsided/rattly!
+      const damageFrac = this.fragile ? clamp((100 - p.hp) / 100, 0, 0.99) : 0;
+      const maxLatSpeedM = 4.7 * (1 + damageFrac * 0.24);
+      const maxCheeseVx = (6.8 * (1 + damageFrac * 0.22)) / WORLD_HALF_WIDTH;
 
       const airborne = p.y > 0.08;
       const trig = localSlopeTrig(p.z);
@@ -450,7 +458,7 @@ export class CheeseMatch {
       if (p.mudTimer > 0) mu = ROLLING_MU_MUD;
       else if (p.bushTimer > 0) mu = ROLLING_MU_BUSH;
       const frictionAccel = airborne ? 0 : mu * GRAVITY_SLOPE * trig.cos;
-      const dragAccel = AIR_DRAG_COEFF * p.vz * Math.abs(p.vz);
+      const dragAccel = AIR_DRAG_COEFF * (1 + damageFrac * 0.10) * p.vz * Math.abs(p.vz);
 
       // Joystick Up = accelerate, Down = brake; sharp lateral carving scrubs a little downhill speed
       const joyAccel = airborne
@@ -462,37 +470,57 @@ export class CheeseMatch {
       const az = gravityAccel - frictionAccel - dragAccel + joyAccel - carveDrag;
       p.vz = Math.max(2.2, p.vz + az * DT);
 
-      // Weighty, physically grounded lateral carving (real inertia & anticipation required!)
+      // Weighty, physically grounded lateral carving (gets lighter & wilder as chunks break off!)
       const grip = p.stunTimer > 0 ? 0.35 : airborne ? 0.22 : (p.mudTimer > 0 || p.bushTimer > 0) ? 0.58 : 1.0;
-      const desiredVx = (p.joyX * MAX_CHEESE_LAT_SPEED_M) / WORLD_HALF_WIDTH;
-      const latGain = Math.abs(p.joyX) > 0.04 ? 3.8 * grip : 2.1 * grip;
-      const maxLatAccel = (12.5 * grip) / WORLD_HALF_WIDTH;
+      const desiredVx = (p.joyX * maxLatSpeedM) / WORLD_HALF_WIDTH;
+      const latGain = Math.abs(p.joyX) > 0.04 ? (3.8 + damageFrac * 1.5) * grip : (2.1 + damageFrac * 0.4) * grip;
+      const maxLatAccel = ((12.5 + damageFrac * 4.2) * grip) / WORLD_HALF_WIDTH;
       const ax = clamp((desiredVx - p.vx) * latGain, -maxLatAccel, maxLatAccel);
 
-      p.vx = clamp(p.vx + ax * DT, -MAX_CHEESE_VX, MAX_CHEESE_VX);
+      p.vx = clamp(p.vx + ax * DT, -maxCheeseVx, maxCheeseVx);
       p.x += p.vx * DT;
 
       const maxX = HILL_HALF_WIDTH - CHEESE_RADIUS_X;
       if (p.x < -maxX) {
+        const slamM = Math.abs(p.vx * WORLD_HALF_WIDTH);
         p.x = -maxX;
         p.vx = Math.abs(p.vx) * 0.50 + 1.2 / WORLD_HALF_WIDTH;
-        p.tiltVel += 4.5;
+        p.tiltVel += 4.5 + damageFrac * 3.0;
+        if (this.fragile && slamM > 2.2) {
+          this._applyCheeseDamage(p, 5 + slamM * 2.1, p.x, p.z, p.y + 0.3);
+          if (!p.alive) continue;
+        }
       } else if (p.x > maxX) {
+        const slamM = Math.abs(p.vx * WORLD_HALF_WIDTH);
         p.x = maxX;
         p.vx = -Math.abs(p.vx) * 0.50 - 1.2 / WORLD_HALF_WIDTH;
-        p.tiltVel -= 4.5;
+        p.tiltVel -= 4.5 + damageFrac * 3.0;
+        if (this.fragile && slamM > 2.2) {
+          this._applyCheeseDamage(p, 5 + slamM * 2.1, p.x, p.z, p.y + 0.3);
+          if (!p.alive) continue;
+        }
       }
 
       p.z += p.vz * DT;
       p.spin += (p.vz / CHEESE_RADIUS_M) * DT * 0.52;
 
-      // Gyroscopic wheel banking + physical rim wobble on impacts (faster spin = stronger righting!)
-      const targetTilt = clamp(p.vx * WORLD_HALF_WIDTH * 0.095, -0.54, 0.54);
-      const gyroStiff = 28 + clamp(p.vz, 4, 24) * 1.1;
-      p.tiltVel += ((targetTilt - p.tilt) * gyroStiff - p.tiltVel * 7.2) * DT;
-      p.tilt = clamp(p.tilt + p.tiltVel * DT, -0.95, 0.95);
+      // Asymmetric lopsided rolling rattle & micro-hops when chunks are missing in Fragile mode!
+      if (damageFrac > 0.16 && !airborne) {
+        p.tiltVel += Math.sin(p.spin * 1.7) * damageFrac * 24 * DT;
+        if (damageFrac > 0.34 && p.y === 0 && p.vy === 0 && p.vz > 5.0 && Math.sin(p.spin) > 0.94) {
+          p.vy = 1.2 + damageFrac * 2.4;
+          p.y = 0.03;
+          p.vx = clamp(p.vx + (Math.cos(p.spin * 3.1) * damageFrac * 0.65) / WORLD_HALF_WIDTH, -maxCheeseVx, maxCheeseVx);
+        }
+      }
 
-      // Realistic multi-hop ground bounce (e = 0.46: big bounce -> medium hop -> little skip -> roll!)
+      // Gyroscopic wheel banking + physical rim wobble on impacts (weaker stability when jagged!)
+      const targetTilt = clamp(p.vx * WORLD_HALF_WIDTH * 0.095, -0.54, 0.54);
+      const gyroStiff = (28 + clamp(p.vz, 4, 24) * 1.1) * (1 - damageFrac * 0.32);
+      p.tiltVel += ((targetTilt - p.tilt) * gyroStiff - p.tiltVel * (7.2 - damageFrac * 1.8)) * DT;
+      p.tilt = clamp(p.tilt + p.tiltVel * DT, -0.98, 0.98);
+
+      // Realistic multi-hop ground bounce (lighter chipped cheese bounces slightly livelier!)
       if (p.y > 0 || p.vy !== 0) {
         p.vy -= AIR_GRAVITY_Y * DT;
         p.y += p.vy * DT;
@@ -500,10 +528,10 @@ export class CheeseMatch {
           p.y = 0;
           const impactVy = Math.abs(p.vy);
           if (impactVy > 1.8) {
-            p.vy = impactVy * 0.46;
+            p.vy = impactVy * (0.46 + damageFrac * 0.09);
             p.vz = Math.max(2.6, p.vz * (1 - clamp(impactVy * 0.008, 0, 0.07)));
             const wobbleDir = p.vx >= 0 ? 1 : -1;
-            p.tiltVel += wobbleDir * impactVy * 0.42;
+            p.tiltVel += wobbleDir * impactVy * (0.42 + damageFrac * 0.35);
             if (impactVy > 3.6) {
               this._emit('cheese_land', { slot: p.slot, x: p.x, z: p.z, power: clamp(impactVy / 8, 0.3, 1.0) });
             }
@@ -516,9 +544,16 @@ export class CheeseMatch {
       this._handleCheeseObstacles(p);
     }
 
+    if (this.phase === 'capturing') {
+      return this.getSnapshot();
+    }
+
     // 2. Cheese-vs-Cheese Elastic Body Check (2P only)
     if (this.players.length === 2) {
       this._handleCheeseVsCheese();
+      if (this.phase === 'capturing') {
+        return this.getSnapshot();
+      }
     }
 
     // 3. Chasing Humans (1.0s head start, aggressive dives, relentless return, lateral anti-clump)
@@ -533,9 +568,108 @@ export class CheeseMatch {
     return this.getSnapshot();
   }
 
+  _applyCheeseDamage(p, rawDmg, impactX, impactZ, impactY) {
+    if (!this.fragile || !p.alive || rawDmg <= 0) return;
+    if (p.chipCooldown > 0) return;
+
+    const dmg = Math.round(clamp(rawDmg, 6, 44));
+    p.hp = Math.max(0, p.hp - dmg);
+    p.chipCooldown = 0.10;
+
+    if (p.hp > 0) {
+      this._emit('cheese_chip', {
+        slot: p.slot,
+        x: impactX,
+        z: impactZ,
+        y: impactY,
+        dmg,
+        hp: Math.round(p.hp),
+      });
+      return;
+    }
+
+    // SHATTERED INTO PIECES!
+    p.alive = false;
+    p.shattered = true;
+    p.endReason = 'shattered';
+    p.caughtAtZ = Math.round(p.z * 10) / 10;
+    p.vx = 0;
+    p.vz = 0;
+    p.vy = 0;
+    p.y = 0;
+
+    if (this.solo) {
+      this.phase = 'capturing';
+      this.captureTimer = 1.05;
+      this.captureInfo = { kind: 'shattered', humanId: null, slot: 0, x: p.x, z: p.z };
+      this.winnerSlot = null;
+      this._emit('player_shattered', {
+        slot: 0,
+        winnerSlot: null,
+        distance: p.caughtAtZ,
+        lastSpurt: false,
+        x: impactX,
+        z: impactZ,
+        y: impactY,
+      });
+      return;
+    }
+
+    const other = this.players[1 - p.slot];
+
+    if (this.phase === 'playing') {
+      if (other && other.alive) {
+        this.phase = 'last_spurt';
+        this.winnerSlot = other.slot;
+        this.loserSlot = p.slot;
+        this._emit('player_shattered', {
+          slot: p.slot,
+          winnerSlot: other.slot,
+          distance: p.caughtAtZ,
+          lastSpurt: true,
+          x: impactX,
+          z: impactZ,
+          y: impactY,
+        });
+      } else {
+        this.phase = 'capturing';
+        this.captureTimer = 1.05;
+        this.captureInfo = { kind: 'shattered', humanId: null, slot: p.slot, x: p.x, z: p.z };
+        this.winnerSlot = this.players[0].caughtAtZ >= this.players[1].caughtAtZ ? 0 : 1;
+        this.loserSlot = 1 - this.winnerSlot;
+        this._emit('player_shattered', {
+          slot: p.slot,
+          winnerSlot: this.winnerSlot,
+          distance: p.caughtAtZ,
+          lastSpurt: false,
+          x: impactX,
+          z: impactZ,
+          y: impactY,
+        });
+      }
+    } else if (this.phase === 'last_spurt') {
+      this.phase = 'capturing';
+      this.captureTimer = 1.05;
+      this.captureInfo = { kind: 'shattered', humanId: null, slot: p.slot, x: p.x, z: p.z };
+      this._emit('player_shattered', {
+        slot: p.slot,
+        winnerSlot: this.winnerSlot,
+        distance: p.caughtAtZ,
+        lastSpurt: false,
+        x: impactX,
+        z: impactZ,
+        y: impactY,
+      });
+    }
+  }
+
   _handleCheeseObstacles(p) {
-    const maxVx = 8.4 / WORLD_HALF_WIDTH;
+    const damageFrac = this.fragile ? clamp((100 - p.hp) / 100, 0, 0.99) : 0;
+    const bounceBoost = 1 + damageFrac * 0.25;
+    const maxVx = (8.4 * bounceBoost) / WORLD_HALF_WIDTH;
+
     for (const obs of this.obstacles) {
+      if (!p.alive) break;
       const dz = obs.z - p.z;
       if (dz < 0 && dz > -1.8) {
         const dxM = Math.abs(p.x - obs.x) * WORLD_HALF_WIDTH;
@@ -574,38 +708,37 @@ export class CheeseMatch {
 
         const nx = dxM / distXZ;
         const nz = dzM / distXZ;
-        // Normal speed into the rock surface
         const vn = vxM * nx + vzM * nz;
         const impactMag = Math.max(1.5, -vn);
-        // Continuous headOn = 1.0 dead-center frontal smash, 0.0 pure side graze (zero artificial cliff!)
         const headOn = clamp(-nz, 0, 1);
         const headOnSq = headOn * headOn;
 
-        // Push cleanly outside boulder surface
         p.x = clamp(obs.x + (nx * (rSum + 0.03)) / WORLD_HALF_WIDTH, -HILL_HALF_WIDTH + CHEESE_RADIUS_X, HILL_HALF_WIDTH - CHEESE_RADIUS_X);
         if (nz < -0.15) {
           p.z = obs.z + nz * (rSum + 0.02);
         }
 
-        // Continuous 3D curved-boulder collision physics:
-        // - Side graze (low headOn): crisp sideways ricochet, retains ~85% downhill speed, low skip!
-        // - Dead-center fast smash (high headOn): dramatic parabolic vault off upper rock face + multi-hop landing!
-        // - Slow hit: realistic low thud proportional to actual impact velocity!
         const sideSign = Math.abs(nx) > 0.12 ? Math.sign(nx) : (this.rng() < 0.5 ? -1 : 1);
-        const lateralKick = Math.max(0.22, Math.abs(nx)) * impactMag * 0.72 + 1.2;
+        const lateralKick = (Math.max(0.22, Math.abs(nx)) * impactMag * 0.72 + 1.2) * bounceBoost;
         const newVxM = vxM * (1 - headOnSq * 0.55) + sideSign * lateralKick;
         p.vx = clamp(newVxM / WORLD_HALF_WIDTH, -maxVx, maxVx);
 
         const retainZ = 1.0 - headOnSq * 0.62;
         p.vz = Math.max(2.4, vzM * retainZ);
 
-        const bounceVy = clamp(impactMag * (0.20 + headOnSq * 0.22), 1.4, 8.2);
+        const bounceVy = clamp(impactMag * (0.20 + headOnSq * 0.22) * bounceBoost, 1.4, 8.6);
         p.vy = Math.max(p.vy, bounceVy);
         p.y = Math.max(p.y, 0.06 + headOnSq * 0.06);
 
-        p.tiltVel += sideSign * clamp(impactMag * 0.45, 2.0, 9.0);
+        p.tiltVel += sideSign * clamp(impactMag * 0.45 * bounceBoost, 2.0, 10.5);
         p.stunTimer = 0.12 + headOnSq * 0.18;
         this._emit('cheese_hit', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
+
+        if (this.fragile) {
+          const rockImpact = Math.max(impactMag, Math.hypot(vxM, vzM) * 0.45);
+          const rawDmg = 9 + rockImpact * 0.95 + headOnSq * 10;
+          this._applyCheeseDamage(p, rawDmg, p.x, p.z, p.y + 0.32);
+        }
       } else if (obs.type === 'log') {
         // Horizontal round timber: speed-dependent vault straight over the log + tiny timber-angle deflection!
         obs.hitFlash = 0.25;
@@ -613,15 +746,20 @@ export class CheeseMatch {
         p.hitObsCooldown = 0.24;
 
         const logAngle = (obs.variant - 1) * 0.14;
-        p.vy = Math.max(p.vy, clamp(2.4 + vzM * 0.33, 3.0, 8.2));
+        p.vy = Math.max(p.vy, clamp((2.4 + vzM * 0.33) * bounceBoost, 3.0, 8.6));
         p.y = Math.max(p.y, 0.12);
         p.vz = Math.max(3.6, vzM * 0.66);
-        p.vx = clamp((vxM + Math.sin(logAngle) * vzM * 0.35) / WORLD_HALF_WIDTH, -maxVx, maxVx);
-        p.tiltVel += (logAngle >= 0 ? 1 : -1) * (4.2 + vzM * 0.16);
+        p.vx = clamp((vxM + Math.sin(logAngle) * vzM * 0.35 * bounceBoost) / WORLD_HALF_WIDTH, -maxVx, maxVx);
+        p.tiltVel += (logAngle >= 0 ? 1 : -1) * (4.2 + vzM * 0.16) * bounceBoost;
         p.stunTimer = 0.22;
         this._emit('cheese_hit', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
+
+        if (this.fragile) {
+          const rawDmg = 8 + vzM * 0.95;
+          this._applyCheeseDamage(p, rawDmg, p.x, p.z, p.y + 0.32);
+        }
       } else if (obs.type === 'hay') {
-        // Spongy compressed straw bale: soft elastic shoulder graze or buoyant spring vault!
+        // Spongy compressed straw bale: soft elastic shoulder graze or buoyant spring vault (0 chip damage!)
         obs.hitFlash = 0.25;
         p.lastHitObsId = obs.id;
         p.hitObsCooldown = 0.24;
@@ -629,12 +767,12 @@ export class CheeseMatch {
         const sideFrac = Math.abs(dxM) / Math.max(0.1, obsRm + CHEESE_RADIUS_M);
         const pushDir = dx === 0 ? (this.rng() < 0.5 ? -1 : 1) : Math.sign(dx);
         if (sideFrac > 0.66) {
-          p.vx = clamp((vxM + pushDir * (2.6 + vzM * 0.14)) / WORLD_HALF_WIDTH, -maxVx, maxVx);
-          p.vy = Math.max(p.vy, clamp(3.4 + vzM * 0.16, 3.6, 6.2));
+          p.vx = clamp((vxM + pushDir * (2.6 + vzM * 0.14) * bounceBoost) / WORLD_HALF_WIDTH, -maxVx, maxVx);
+          p.vy = Math.max(p.vy, clamp(3.4 + vzM * 0.16, 3.6, 6.4));
           p.vz = Math.max(5.8, vzM * 0.84);
           p.tiltVel += pushDir * 5.0;
         } else {
-          p.vy = Math.max(p.vy, clamp(3.4 + vzM * 0.27, 4.4, 8.0));
+          p.vy = Math.max(p.vy, clamp((3.4 + vzM * 0.27) * bounceBoost, 4.4, 8.4));
           p.vz = Math.max(6.0, vzM * 0.78);
           p.vx = clamp((vxM + pushDir * 1.4) / WORLD_HALF_WIDTH, -maxVx, maxVx);
           p.tiltVel += pushDir * 3.4;
@@ -642,13 +780,13 @@ export class CheeseMatch {
         p.y = Math.max(p.y, 0.12);
         this._emit('cheese_bounce', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
       } else if (obs.type === 'bump') {
-        // Smooth grassy hillside mogul: pure ski-jump parabolic lift preserving forward speed!
+        // Smooth grassy hillside mogul: pure ski-jump parabolic lift preserving forward speed (0 chip damage!)
         obs.hitFlash = 0.20;
         p.lastHitObsId = obs.id;
         p.hitObsCooldown = 0.28;
 
         if (p.vy <= 2.4) {
-          p.vy = clamp(2.0 + vzM * 0.34, 3.0, 8.4);
+          p.vy = clamp((2.0 + vzM * 0.34) * bounceBoost, 3.0, 8.8);
           p.y = Math.max(p.y, 0.10);
           p.vz = Math.max(6.5, vzM * 0.94);
           this._emit('cheese_bounce', { slot: p.slot, kind: obs.type, x: p.x, z: p.z });
@@ -688,7 +826,7 @@ export class CheeseMatch {
     const dx = b.x - a.x;
     const dy = Math.abs(a.y - b.y);
     const minDistX = CHEESE_RADIUS_X * 2.2;
-    const maxVx = 7.4 / WORLD_HALF_WIDTH;
+    const maxVx = 7.8 / WORLD_HALF_WIDTH;
 
     if (dz < CHEESE_RADIUS_Z * 2.1 && Math.abs(dx) < minDistX && dy < 0.75) {
       const dir = dx === 0 ? 1 : Math.sign(dx);
@@ -706,17 +844,28 @@ export class CheeseMatch {
       b.vx = clamp((vbM + dir * jM) / WORLD_HALF_WIDTH, -maxVx, maxVx);
       a.vy = Math.max(a.vy, 2.4);
       b.vy = Math.max(b.vy, 2.4);
+      a.tiltVel -= dir * 6.5;
+      b.tiltVel += dir * 6.5;
       a.bumpCooldown = 0.3;
       b.bumpCooldown = 0.3;
 
       if (aAggressor) a.bumps += 1;
       else b.bumps += 1;
 
+      const midX = (a.x + b.x) * 0.5;
+      const midZ = (a.z + b.z) * 0.5;
       this._emit('cheese_bump', {
-        x: (a.x + b.x) * 0.5,
-        z: (a.z + b.z) * 0.5,
+        x: midX,
+        z: midZ,
         aggressor: aAggressor ? 0 : 1,
       });
+
+      // In Fragile 2P mode, body-checking your rival chips both cheeses (defender takes harder hit!)
+      if (this.fragile) {
+        const baseDmg = 10 + Math.abs(relM) * 1.5;
+        this._applyCheeseDamage(a, aAggressor ? baseDmg * 0.65 : baseDmg, a.x, a.z, a.y + 0.32);
+        this._applyCheeseDamage(b, aAggressor ? baseDmg : baseDmg * 0.65, b.x, b.z, b.y + 0.32);
+      }
     }
   }
 
@@ -1113,6 +1262,7 @@ export class CheeseMatch {
 
         if (dz < reachZ && dx < reachX) {
           p.alive = false;
+          p.endReason = 'caught';
           p.caughtAtZ = Math.round(p.z * 10) / 10;
           p.caughtByHuman = h.id;
 
@@ -1140,7 +1290,7 @@ export class CheeseMatch {
           if (this.solo) {
             this.phase = 'capturing';
             this.captureTimer = 0.95;
-            this.captureInfo = { humanId: h.id, slot: 0, x: p.x, z: p.z };
+            this.captureInfo = { kind: 'caught', humanId: h.id, slot: 0, x: p.x, z: p.z };
             this.winnerSlot = null;
             this._emit('player_caught', {
               caughtSlot: 0,
@@ -1167,7 +1317,7 @@ export class CheeseMatch {
             } else {
               this.phase = 'capturing';
               this.captureTimer = 0.95;
-              this.captureInfo = { humanId: h.id, slot: p.slot, x: p.x, z: p.z };
+              this.captureInfo = { kind: 'caught', humanId: h.id, slot: p.slot, x: p.x, z: p.z };
               this.winnerSlot = this.players[0].caughtAtZ >= this.players[1].caughtAtZ ? 0 : 1;
               this.loserSlot = 1 - this.winnerSlot;
               this._emit('player_caught', {
@@ -1180,7 +1330,7 @@ export class CheeseMatch {
           } else if (this.phase === 'last_spurt') {
             this.phase = 'capturing';
             this.captureTimer = 0.95;
-            this.captureInfo = { humanId: h.id, slot: p.slot, x: p.x, z: p.z };
+            this.captureInfo = { kind: 'caught', humanId: h.id, slot: p.slot, x: p.x, z: p.z };
             this._emit('player_caught', {
               caughtSlot: p.slot,
               winnerSlot: this.winnerSlot,
@@ -1197,6 +1347,7 @@ export class CheeseMatch {
   getResultSummary() {
     return {
       solo: this.solo,
+      fragile: this.fragile,
       winnerSlot: this.winnerSlot,
       loserSlot: this.loserSlot,
       players: this.players.map((p) => ({
@@ -1205,6 +1356,8 @@ export class CheeseMatch {
         distance: Math.round((p.alive ? p.z : p.caughtAtZ) * 10) / 10,
         blocks: p.blocks,
         bumps: p.bumps,
+        hp: Math.round(p.hp),
+        endReason: p.endReason || 'caught',
         won: !this.solo && p.slot === this.winnerSlot,
       })),
     };
@@ -1231,6 +1384,7 @@ export class CheeseMatch {
     return {
       t: Math.round(this.elapsed * 1000),
       so: this.solo ? 1 : 0,
+      fg: this.fragile ? 1 : 0,
       ph: this.phase,
       cd: Math.ceil(Math.max(0, this.countdownTimer)),
       w: this.winnerSlot,
@@ -1249,6 +1403,8 @@ export class CheeseMatch {
         md: p.mudTimer > 0 ? 1 : 0,
         bs: p.bushTimer > 0 ? 1 : 0,
         st: p.stunTimer > 0 ? 1 : 0,
+        hp: Math.round(p.hp),
+        sh: p.shattered ? 1 : 0,
         al: p.alive ? 1 : 0,
         cz: p.caughtAtZ,
         bl: p.blocks,

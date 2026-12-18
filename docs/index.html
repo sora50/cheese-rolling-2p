@@ -11,8 +11,8 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=11" />
-  <script src="./vendor/peerjs.min.js?v=11"></script>
+  <link rel="stylesheet" href="./styles.css?v=12" />
+  <script src="./vendor/peerjs.min.js?v=12"></script>
 </head>
 <body>
   <div id="app">
@@ -37,6 +37,16 @@
             placeholder="プレイヤー名（任意）"
             autocomplete="off"
           />
+
+          <div class="mode-switch" role="group" aria-label="ゲームモード選択">
+            <button id="mode-classic" type="button" class="mode-btn active" data-mode="classic">
+              🧀 通常
+            </button>
+            <button id="mode-fragile" type="button" class="mode-btn" data-mode="fragile">
+              💥 欠けチーズ
+            </button>
+          </div>
+          <p id="mode-desc" class="mode-desc">障害物を避けて追っ手を振り切れ！</p>
 
           <button id="btn-create" class="btn btn-gold btn-lg">
             🧀 2人対戦ルームを作る
@@ -63,7 +73,7 @@
 
         <div class="stats-strip">
           <div class="stat-pill">
-            <span class="stat-label">自己ベスト</span>
+            <span id="stat-best-label" class="stat-label">通常ベスト</span>
             <strong id="stat-best">0 m</strong>
           </div>
           <div class="stat-pill">
@@ -101,6 +111,14 @@
           <p id="copy-feedback" class="copy-feedback" aria-live="polite"></p>
         </div>
 
+        <div class="lobby-mode-bar">
+          <span class="lobby-mode-label">ルール</span>
+          <div id="lobby-mode-switch" class="mode-switch mode-switch-sm" role="group" aria-label="対戦ルール選択">
+            <button id="lobby-mode-classic" type="button" class="mode-btn active" data-mode="classic">🧀 通常</button>
+            <button id="lobby-mode-fragile" type="button" class="mode-btn" data-mode="fragile">💥 欠けチーズ</button>
+          </div>
+        </div>
+
         <div class="players-grid">
           <div id="slot-card-0" class="player-slot slot-red">
             <div class="cheese-avatar avatar-red"></div>
@@ -131,7 +149,7 @@
       </div>
     </section>
 
-    <!-- ULTRA-MINIMAL RUNAWAY CHEESE IN-GAME HUD -->
+    <!-- ULTRA-MINIMAL RUNAWAY CHEESE IN-GAME HUD (zero HP bar — read durability directly from 3D cheese!) -->
     <div id="hud" class="hud" hidden>
       <div class="hud-top">
         <div class="hud-left">
@@ -148,7 +166,7 @@
         </div>
       </div>
 
-      <!-- Spectating banner when caught first in 2P -->
+      <!-- Spectating banner when caught/shattered first in 2P -->
       <div id="spectate-banner" class="spectate-banner" hidden>
         <span class="spectate-dot"></span>
         <span id="spectate-text">観戦中 — あなたの記録 0 m</span>
@@ -215,6 +233,6 @@
     <div id="toast" class="toast" hidden></div>
   </div>
 
-  <script type="module" src="./app.js?v=11"></script>
+  <script type="module" src="./app.js?v=12"></script>
 </body>
 </html>

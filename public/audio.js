@@ -237,6 +237,27 @@ export class SoundEngine {
     this._playTone(261.63, 'sawtooth', 0.16, 0.3, now + 0.26);
   }
 
+  playCheeseChip(heavy = false) {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this._playNoiseBurst(heavy ? 0.14 : 0.09, heavy ? 0.22 : 0.14, heavy ? 1100 : 1650, now);
+    this._playTone(heavy ? 240 : 360, 'triangle', heavy ? 0.16 : 0.11, 0.08, now);
+    this._playTone(heavy ? 145 : 220, 'sawtooth', 0.09, 0.11, now + 0.03);
+  }
+
+  playCheeseShatter() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this._playNoiseBurst(0.26, 0.28, 920, now);
+    this._playNoiseBurst(0.18, 0.20, 2100, now + 0.04);
+    this._playTone(210, 'sawtooth', 0.20, 0.16, now);
+    this._playTone(110, 'triangle', 0.22, 0.28, now + 0.04);
+    // Cascading tumbling crumb pops
+    [480, 390, 560, 310, 440, 270].forEach((f, i) => {
+      this._playTone(f, 'triangle', 0.08, 0.07, now + 0.08 + i * 0.055);
+    });
+  }
+
   playVictory() {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
