@@ -9,7 +9,7 @@
  */
 
 import * as THREE from './vendor/three.min.js';
-import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=13';
+import { WORLD_HALF_WIDTH, worldHillY, worldHillSlope } from './engine.js?v=14';
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -1536,12 +1536,14 @@ export class HillRenderer {
         model.rightLegPivot.rotation.x = 0.16;
         model.shirtMat.color.copy(model.origShirtColor);
       } else if (h.s === 'recovery') {
-        model.body.position.y = 0.28;
-        model.body.rotation.set(-1.52, 0, 0.15);
-        model.leftArmPivot.rotation.x = -1.6;
-        model.rightArmPivot.rotation.x = -1.4;
-        model.leftLegPivot.rotation.x = 0.1;
-        model.rightLegPivot.rotation.x = -0.1;
+        // Dynamic faceplant roll & grass skid after whiffing a feinted dive!
+        const rollAmt = h.r || 0;
+        model.body.position.y = 0.34 + Math.abs(Math.sin(rollAmt)) * 0.14;
+        model.body.rotation.set(-1.52 + Math.sin(rollAmt * 0.7) * 0.25, 0, rollAmt);
+        model.leftArmPivot.rotation.x = -2.2 + Math.sin(rollAmt) * 0.5;
+        model.rightArmPivot.rotation.x = -2.0 - Math.sin(rollAmt) * 0.5;
+        model.leftLegPivot.rotation.x = 0.35 + Math.cos(rollAmt) * 0.35;
+        model.rightLegPivot.rotation.x = -0.35 - Math.cos(rollAmt) * 0.35;
         model.shirtMat.color.copy(model.origShirtColor);
       } else if (h.s === 'tumbled') {
         model.body.position.y = 0.88;

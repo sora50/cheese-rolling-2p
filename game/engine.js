@@ -116,7 +116,7 @@ const HUMAN_STYLES = [
   { shirt: '#ec4899', shorts: '#334155', skin: '#f0b27a', hair: '#6b3e26', hat: 'none' },
 ];
 
-const MAX_HUMANS = 14;
+const MAX_HUMANS = 11;
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -407,8 +407,8 @@ export class CheeseMatch {
     const aliveList = this.players.filter((p) => p.alive);
     const minAliveZ = aliveList.length > 0 ? Math.min(...aliveList.map((p) => p.z)) : leadZ;
 
-    // Every 100m, +1 new chaser joins the pursuit smoothly from behind!
-    const milestone = Math.floor(leadZ / 100);
+    // Every 150m, +1 new chaser joins the pursuit smoothly from behind (up to MAX_HUMANS = 11)!
+    const milestone = Math.floor(leadZ / 150);
     if (milestone > this.lastReinforceMilestone && this.humans.length < MAX_HUMANS) {
       this.lastReinforceMilestone = milestone;
       const leadPlayer = aliveList[0] || this.players[0];
@@ -417,7 +417,7 @@ export class CheeseMatch {
       this._spawnHuman(spawnX, minAliveZ - 12.5, leadVz + 1.0);
       this._emit('chaser_added', {
         total: this.humans.length,
-        milestone: milestone * 100,
+        milestone: milestone * 150,
       });
     }
 
@@ -460,21 +460,24 @@ export class CheeseMatch {
       const frictionAccel = airborne ? 0 : mu * GRAVITY_SLOPE * trig.cos;
       const dragAccel = AIR_DRAG_COEFF * (1 + damageFrac * 0.10) * p.vz * Math.abs(p.vz);
 
-      // Joystick Up = accelerate, Down = brake; sharp lateral carving scrubs a little downhill speed
+      // Joystick Up = modest recovery/momentum push (still slightly slower than sprinting chasers!),
+      // Down = sharp brake enabling crisp brake-feints so lunging chasers overshoot!
       const joyAccel = airborne
         ? 0
-        : (p.joyY > 0 ? p.joyY * 1.75 : p.joyY * 4.8);
+        : (p.joyY > 0 ? p.joyY * 0.95 : p.joyY * 6.4);
       const vxM = p.vx * WORLD_HALF_WIDTH;
-      const carveDrag = airborne ? 0 : Math.abs(vxM) * 0.22;
+      const carveDrag = airborne ? 0 : Math.abs(vxM) * 0.07;
 
       const az = gravityAccel - frictionAccel - dragAccel + joyAccel - carveDrag;
       p.vz = Math.max(2.2, p.vz + az * DT);
 
-      // Weighty, physically grounded lateral carving (gets lighter & wilder as chunks break off!)
+      // Weighty, physically grounded lateral carving + crisp counter-steer edge bite for feints!
       const grip = p.stunTimer > 0 ? 0.35 : airborne ? 0.22 : (p.mudTimer > 0 || p.bushTimer > 0) ? 0.58 : 1.0;
+      const reversing = Math.abs(p.joyX) > 0.15 && p.joyX * p.vx < 0;
+      const feintSnap = reversing ? 1.48 : 1.0;
       const desiredVx = (p.joyX * maxLatSpeedM) / WORLD_HALF_WIDTH;
-      const latGain = Math.abs(p.joyX) > 0.04 ? (3.8 + damageFrac * 1.5) * grip : (2.1 + damageFrac * 0.4) * grip;
-      const maxLatAccel = ((12.5 + damageFrac * 4.2) * grip) / WORLD_HALF_WIDTH;
+      const latGain = Math.abs(p.joyX) > 0.04 ? (3.8 + damageFrac * 1.5) * grip * feintSnap : (2.1 + damageFrac * 0.4) * grip;
+      const maxLatAccel = ((12.5 + damageFrac * 4.2) * grip * feintSnap) / WORLD_HALF_WIDTH;
       const ax = clamp((desiredVx - p.vx) * latGain, -maxLatAccel, maxLatAccel);
 
       p.vx = clamp(p.vx + ax * DT, -maxCheeseVx, maxCheeseVx);
@@ -888,10 +891,11 @@ export class CheeseMatch {
       this._emit('humans_released', {});
     }
 
-    const timeDrive = clamp(this.elapsed / 90, 0, 1) * 1.15;
+    const timeDrive = clamp(this.elapsed / 140, 0, 1) * 0.44;
     const spurtDrive = this.phase === 'last_spurt'
       ? 2.0 + this.lastSpurtTime * 0.36
       : 0;
+    if (this.lastPackDiveAt === undefined) this.lastPackDiveAt = -10;
 
     for (const h of this.humans) {
       if (h.state === 'celebrating' || h.state === 'waiting') continue;
@@ -907,9 +911,17 @@ export class CheeseMatch {
         if (h.y <= 0) {
           h.y = 0;
           if (h.state === 'diving') {
+            // Whiffed Superman dive -> realistic inertia bounce & faceplant tumble-skid across the grass!
             h.state = 'recovery';
-            h.stateTimer = 0.85;
-            h.vy = 0;
+            h.stateTimer = 1.45;
+            h.vy = 2.4;
+            h.y = 0.04;
+            h.vx *= 0.86;
+            h.vz = Math.max(4.5, h.vz * 0.70);
+            h.tumbleRot = 0;
+            const spinSign = Math.abs(h.vx) > 0.02 ? Math.sign(h.vx) : (h.id % 2 === 0 ? 1 : -1);
+            h.tumbleSpin = spinSign * (6.8 + clamp(h.vz * 0.22, 0, 4.5));
+            this._emit('human_dive_whiff', { id: h.id, x: h.x, z: h.z });
           } else if (Math.abs(h.vy) > 3.0) {
             h.vy = -h.vy * 0.32;
           } else {
@@ -922,24 +934,35 @@ export class CheeseMatch {
         h.stateTimer -= DT;
         h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
         h.z += h.vz * DT;
-        h.vz *= 0.985;
+        h.vz *= 0.994;
         if (h.stateTimer <= 0 && h.y <= 0.05) {
           h.state = 'recovery';
-          h.stateTimer = 0.80;
+          h.stateTimer = 1.35;
+          h.tumbleRot = 0;
+          h.tumbleSpin = (h.id % 2 === 0 ? 1 : -1) * 6.5;
+          this._emit('human_dive_whiff', { id: h.id, x: h.x, z: h.z });
         }
         continue;
       }
 
       if (h.state === 'recovery') {
         h.stateTimer -= DT;
+        h.tumbleRot += h.tumbleSpin * DT;
+        h.tumbleSpin *= 0.93;
         h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
-        h.vx *= 0.86;
+        h.vx *= 0.94;
         h.z += h.vz * DT;
-        h.vz *= 0.90;
-        if (h.stateTimer <= 0) {
+        h.vz *= 0.935;
+        // Fast skidding whiffed divers can slam into obstacles along their slide path!
+        if (h.stateTimer > 0.55 && h.vz > 6.5) {
+          this._handleHumanObstacles(h);
+        }
+        if (h.stateTimer <= 0 && h.y <= 0.05) {
           h.state = 'chasing';
-          h.vz = Math.max(h.vz, 7.0);
-          h.diveCooldown = 2.2;
+          h.vz = Math.max(h.vz, 7.2);
+          h.tumbleRot = 0;
+          h.tumbleSpin = 0;
+          h.diveCooldown = 2.25;
         }
         continue;
       }
@@ -985,51 +1008,55 @@ export class CheeseMatch {
 
       const latGapM = Math.abs(target.x - h.x) * WORLD_HALF_WIDTH;
 
-      // Aggressive horizontal/diagonal Superman dive lunge whenever closing near the cheese!
-      // Prevents chasers from awkwardly jogging past on the flanks — they throw themselves at the wheel!
+      // Predictive, ballistically accurate Superman dive lunge in staggered waves!
+      // Triggers inside real airborne reach (<3.15m) with a readable 0.56s hang arc & 0.42s lateral lead:
+      // straight runners get reliably caught, while crisp feints/brake-cuts send divers flying past one by one!
       if (
         this.elapsed > 2.2 &&
+        this.elapsed - this.lastPackDiveAt > 0.45 &&
         h.diveCooldown <= 0 &&
-        distBehind > -0.35 &&
-        distBehind < 4.6 &&
-        latGapM < 2.85 &&
+        distBehind > 0.2 &&
+        distBehind < 3.15 &&
+        latGapM < 2.25 &&
         target.y < 0.85
       ) {
+        this.lastPackDiveAt = this.elapsed;
         h.state = 'diving';
-        h.stateTimer = 0.56;
-        h.diveCooldown = 1.65;
-        const aimLeadX = clamp(target.x + target.vx * 0.22, -0.94, 0.94);
+        h.stateTimer = 0.58;
+        h.diveCooldown = 2.2;
+        const aimLeadX = clamp(target.x + target.vx * 0.42, -0.94, 0.94);
         const dxToLeadM = (aimLeadX - h.x) * WORLD_HALF_WIDTH;
-        const diveVxM = clamp(dxToLeadM * 3.1, -7.2, 7.2);
+        const diveVxM = clamp(dxToLeadM * 2.55, -6.8, 6.8);
         h.vx = diveVxM / WORLD_HALF_WIDTH;
-        h.vz = Math.max(h.vz, target.vz) + clamp(distBehind * 0.85 + 1.4, 1.4, 3.8);
-        h.vy = 4.2;
+        h.vz = Math.max(h.vz, target.vz) + clamp(distBehind * 1.05 + 1.55, 2.7, 4.9);
+        h.vy = 4.35;
         h.y = 0.16;
         h.yaw = clamp(-Math.atan2(diveVxM, Math.max(3.5, h.vz)), -1.05, 1.05);
         this._emit('human_dive', { id: h.id, x: h.x, z: h.z });
         continue;
       }
 
-      // Fair, rewarding Newtonian sprint pursuit:
-      // - On-screen (<=9.5m): ~21.1 m/s early (slightly slower than full-UP cheese 22.1 m/s, faster than neutral 18.5 m/s),
-      //   gradually ramping up over 90s so clean play reaches 200-500m+ while any mistake invites a dive tackle!
-      // - Off-screen (>9.5m): gentle smooth recovery boost brings tripped chasers back into visible view (~8-9m)
-      //   WITHOUT overshooting into an unfair instant tackle!
+      // Straight-line pursuit faster than full-UP cheese (~21.5 m/s vs ~20.65 m/s early):
+      // - Going straight + holding UP gets caught in ~10-15s (150-220m)!
+      // - Sharp sideways cutting on steep grass slows sprinting humans (humanCarveDrag),
+      //   so active feinting & obstacle baiting let skilled players push all the way toward 2,000m!
       const trig = localSlopeTrig(h.z);
-      let sprintThrust = (0.65 + timeDrive * 1.05 + spurtDrive) * h.stridePower;
+      let sprintThrust = (0.94 + timeDrive + spurtDrive) * h.stridePower;
       if (h.bushTimer > 0) {
         sprintThrust -= 6.2;
       } else if (distBehind > 9.5) {
-        sprintThrust += clamp((distBehind - 9.5) * 0.30, 0, 4.4);
+        sprintThrust += clamp((distBehind - 9.5) * 0.26, 0, 3.8);
       } else if (distBehind < 0.25) {
-        // Never jog past ahead of the cheese — brake sharply to dive or cut back!
-        sprintThrust = -11.5;
+        // Overshot ahead of the cheese (e.g. from a brake-feint!) — must brake hard to drop back!
+        sprintThrust = -12.5;
       }
 
       const grav = GRAVITY_SLOPE * trig.sin;
       const drag = AIR_DRAG_COEFF * 1.02 * h.vz * Math.abs(h.vz);
-      const az = grav + sprintThrust - drag;
-      const maxHumanVz = distBehind > 12.0 ? 27.5 : 24.5;
+      const sharpCutM = Math.max(0, Math.abs(h.vx * WORLD_HALF_WIDTH) - 1.4);
+      const humanCarveDrag = sharpCutM * 0.78;
+      const az = grav + sprintThrust - drag - humanCarveDrag;
+      const maxHumanVz = distBehind > 12.0 ? 27.5 : 26.2;
       h.vz = clamp(h.vz + az * DT, 2.5, maxHumanVz);
       h.z += h.vz * DT;
 
@@ -1064,13 +1091,15 @@ export class CheeseMatch {
         }
       }
 
-      // Converge directly toward the cheese once within 4.0m instead of fanning wide past the flanks!
+      // Realistic downhill sprinting lateral inertia: faster humans have wider turning arcs,
+      // making fake-then-cut feints and obstacle-baiting deeply rewarding!
       const spreadFactor = clamp((distBehind - 4.0) / 5.5, 0, 1);
       const aimX = clamp(target.x + h.formationSpread * spreadFactor + repelX + avoidX, -0.88, 0.88);
-      const maxChaseVx = 5.2 / WORLD_HALF_WIDTH;
-      const desiredVx = clamp((aimX - h.x) * 2.8, -maxChaseVx, maxChaseVx);
+      const maxChaseVx = 4.55 / WORLD_HALF_WIDTH;
+      const desiredVx = clamp((aimX - h.x) * 2.15, -maxChaseVx, maxChaseVx);
       const dvx = desiredVx - h.vx;
-      const maxStep = h.maxLatAccel * DT;
+      const speedInertia = clamp(1.06 - h.vz / 34, 0.46, 0.94);
+      const maxStep = h.maxLatAccel * speedInertia * DT;
       h.vx += clamp(dvx, -maxStep, maxStep);
       h.x = clamp(h.x + h.vx * DT, -HILL_HALF_WIDTH + HUMAN_RADIUS_X, HILL_HALF_WIDTH - HUMAN_RADIUS_X);
       const targetYaw = clamp(-Math.atan2(h.vx * WORLD_HALF_WIDTH, Math.max(4.0, h.vz)) * 0.65, -0.55, 0.55);
@@ -1205,10 +1234,12 @@ export class CheeseMatch {
               b.vz += jImp * nz;
             }
 
-            // Domino chain knockdown!
-            if (a.state === 'tumbled' && b.state === 'chasing' && b.dominoCooldown <= 0) {
+            // Domino chain knockdown (including fast-skidding whiffed divers crashing into teammates!)
+            const aHazardous = a.state === 'tumbled' || (a.state === 'recovery' && a.stateTimer > 0.45 && a.vz > 8.5);
+            const bHazardous = b.state === 'tumbled' || (b.state === 'recovery' && b.stateTimer > 0.45 && b.vz > 8.5);
+            if (aHazardous && b.state === 'chasing' && b.dominoCooldown <= 0) {
               this._triggerDomino(a, b, nx);
-            } else if (b.state === 'tumbled' && a.state === 'chasing' && a.dominoCooldown <= 0) {
+            } else if (bHazardous && a.state === 'chasing' && a.dominoCooldown <= 0) {
               this._triggerDomino(b, a, -nx);
             }
           }
@@ -1254,13 +1285,18 @@ export class CheeseMatch {
 
       for (const h of this.humans) {
         if (h.state !== 'chasing' && h.state !== 'diving') continue;
-        const dz = Math.abs(p.z - h.z);
+        // True 3D arc check: at the high peak of a Superman leap, a well-timed brake-feint lets the diver sail right over the wheel!
+        if (h.state === 'diving' && h.y - p.y > 0.54) continue;
+        const relZ = p.z - h.z;
         const dx = Math.abs(p.x - h.x);
 
-        const reachZ = h.state === 'diving' ? CHEESE_RADIUS_Z + 0.68 : CHEESE_RADIUS_Z + HUMAN_RADIUS_Z * 0.82;
-        const reachX = CHEESE_RADIUS_X + HUMAN_RADIUS_X * 0.78;
+        // Directional dive grab: outstretched hands ahead grab cleanly, while brake-feints slip behind overshooting heels!
+        const inZ = h.state === 'diving'
+          ? (relZ > -0.38 && relZ < CHEESE_RADIUS_Z + 0.70)
+          : (Math.abs(relZ) < CHEESE_RADIUS_Z + HUMAN_RADIUS_Z * 0.80);
+        const reachX = CHEESE_RADIUS_X + HUMAN_RADIUS_X * 0.66;
 
-        if (dz < reachZ && dx < reachX) {
+        if (inZ && dx < reachX) {
           p.alive = false;
           p.endReason = 'caught';
           p.caughtAtZ = Math.round(p.z * 10) / 10;

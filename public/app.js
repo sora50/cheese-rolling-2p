@@ -1,6 +1,6 @@
-import { HillRenderer } from './renderer.js?v=13';
-import { SoundEngine } from './audio.js?v=13';
-import { P2PNetworkClient } from './net.js?v=13';
+import { HillRenderer } from './renderer.js?v=14';
+import { SoundEngine } from './audio.js?v=14';
+import { P2PNetworkClient } from './net.js?v=14';
 
 const STORAGE_KEY = 'cheese_rolling_records_v1';
 
@@ -606,6 +606,11 @@ class CheeseRollingApp {
         }
       } else if (ev.type === 'human_dive') {
         this.renderer.spawnBurst(ev.x, ev.z, 0.25, '#cde8a0', 4, 1.0);
+      } else if (ev.type === 'human_dive_whiff') {
+        // Pure physical feedback only (zero UI popup text): grass skid puff + soft turf thud!
+        this.renderer.spawnBurst(ev.x, ev.z, 0.14, '#cde8a0', 7, 1.45);
+        this.renderer.spawnBurst(ev.x, ev.z, 0.10, '#8d6e4c', 3, 1.1);
+        this.sound.playDiveWhiff();
       } else if (ev.type === 'cheese_hit') {
         this.renderer.spawnBurst(ev.x, ev.z, 0.4, '#cbd5e1', 7, 1.5);
         if (ev.slot === this.mySlot) {

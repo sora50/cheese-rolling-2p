@@ -7,7 +7,7 @@
  *   and runs authoritative 30Hz CheeseMatch synced directly to requestAnimationFrame (zero stutter!)
  */
 
-import { CheeseMatch, DT } from './engine.js?v=13';
+import { CheeseMatch, DT } from './engine.js?v=14';
 
 const PEER_PREFIX = 'chz2p-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

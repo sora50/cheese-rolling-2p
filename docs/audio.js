@@ -258,6 +258,14 @@ export class SoundEngine {
     });
   }
 
+  playDiveWhiff() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Soft grassy thump + turf skid swish (subtle, authentic physical feedback)
+    this._playNoiseBurst(0.14, 0.11, 520, now);
+    this._playTone(118, 'triangle', 0.10, 0.09, now);
+  }
+
   playVictory() {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
