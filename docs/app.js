@@ -1,6 +1,6 @@
-import { HillRenderer } from './renderer.js?v=12';
-import { SoundEngine } from './audio.js?v=12';
-import { P2PNetworkClient } from './net.js?v=12';
+import { HillRenderer } from './renderer.js?v=13';
+import { SoundEngine } from './audio.js?v=13';
+import { P2PNetworkClient } from './net.js?v=13';
 
 const STORAGE_KEY = 'cheese_rolling_records_v1';
 
@@ -59,9 +59,25 @@ class CheeseRollingApp {
     this.prevSnap = null;
     this.currSnap = null;
     this.snapReceivedAt = 0;
+    this.guestTickIntervalMs = 1000 / 30;
     this.hudBannerTimer = 0;
     this.swipeHintTimer = 0;
     this.hasTouchedInMatch = false;
+
+    // Reusable zero-GC interpolation buffers & HUD DOM dirty cache
+    this._prevHumanMap = new Map();
+    this._interpPlayers = [];
+    this._interpHumans = [];
+    this._interpState = { p: this._interpPlayers, h: this._interpHumans };
+    this._hudCache = {
+      dist: '',
+      rivalHidden: null,
+      rivalText: '',
+      danger: false,
+      startHidden: null,
+      swipeHidden: null,
+      bannerCd: -1,
+    };
 
     // Floating Virtual Joystick state (Runaway Cheese #joy + #knob!)
     this.joyActive = false;
@@ -426,6 +442,7 @@ class CheeseRollingApp {
       this.prevSnap = msg.snapshot;
       this.currSnap = msg.snapshot;
       this.snapReceivedAt = performance.now();
+      this.guestTickIntervalMs = 1000 / 30;
       this.renderer.resetTrails();
       this._hideJoystick();
       this.keys.clear();
@@ -443,6 +460,14 @@ class CheeseRollingApp {
       this.el.centerBanner.hidden = true;
       this.el.screenResult.hidden = true;
 
+      this._hudCache.dist = '0 m';
+      this._hudCache.rivalHidden = soloMode;
+      this._hudCache.rivalText = '相手 同距離';
+      this._hudCache.danger = false;
+      this._hudCache.startHidden = msg.snapshot.ph !== 'wait_input';
+      this._hudCache.swipeHidden = true;
+      this._hudCache.bannerCd = -1;
+
       this._setScreen('playing');
 
       if (msg.snapshot.ph === 'wait_input') {
@@ -457,15 +482,23 @@ class CheeseRollingApp {
         this.el.centerBanner.textContent = String(firstCount);
         this.el.centerBanner.className = 'center-banner';
         this.el.centerBanner.hidden = false;
+        this._hudCache.bannerCd = firstCount;
         this.sound.playCountdown(firstCount);
       }
       return;
     }
 
     if (msg.type === 'tick') {
+      const now = performance.now();
+      if (!this.net.isLocalHost() && this.snapReceivedAt > 0) {
+        const dtMs = now - this.snapReceivedAt;
+        if (dtMs >= 14 && dtMs <= 90) {
+          this.guestTickIntervalMs = this.guestTickIntervalMs * 0.8 + dtMs * 0.2;
+        }
+      }
       this.prevSnap = this.currSnap || msg.d;
       this.currSnap = msg.d;
-      this.snapReceivedAt = performance.now();
+      this.snapReceivedAt = now;
       this._processTickEvents(msg.d);
       return;
     }
@@ -915,126 +948,209 @@ class CheeseRollingApp {
     if (!this.currSnap) return null;
     if (!this.prevSnap || this.currSnap.ph === 'wait_input') return this.currSnap;
 
-    const alpha = Math.min(1.0, Math.max(0, (now - this.snapReceivedAt) / (1000 / 30)));
+    let alpha;
+    if (this.net.isLocalHost()) {
+      // Exact Glenn Fiedler sub-frame remainder (0..1) -> zero beat stutter at 60Hz/120Hz!
+      alpha = this.net.getInterpAlpha();
+    } else {
+      const interval = Math.min(52, Math.max(26, this.guestTickIntervalMs));
+      alpha = Math.min(1.12, Math.max(0, (now - this.snapReceivedAt) / interval));
+    }
+
     const a = this.prevSnap;
     const b = this.currSnap;
 
-    const players = b.p.map((bp, i) => {
+    const pOut = this._interpPlayers;
+    pOut.length = b.p.length;
+    for (let i = 0; i < b.p.length; i++) {
+      const bp = b.p[i];
       const ap = a.p[i] || bp;
-      return {
-        ...bp,
-        x: lerp(ap.x, bp.x, alpha),
-        z: lerp(ap.z, bp.z, alpha),
-        y: lerp(ap.y, bp.y, alpha),
-        sp: lerp(ap.sp, bp.sp, alpha),
-        tl: lerp(ap.tl, bp.tl, alpha),
-      };
-    });
+      let dst = pOut[i];
+      if (!dst) {
+        dst = {};
+        pOut[i] = dst;
+      }
+      dst.s = bp.s;
+      dst.x = lerp(ap.x, bp.x, alpha);
+      dst.z = lerp(ap.z, bp.z, alpha);
+      dst.y = Math.max(0, lerp(ap.y, bp.y, alpha));
+      dst.sp = lerp(ap.sp, bp.sp, alpha);
+      dst.tl = lerp(ap.tl, bp.tl, alpha);
+      dst.al = bp.al;
+      dst.md = bp.md;
+      dst.bs = bp.bs;
+      dst.st = bp.st;
+      dst.vz = lerp(ap.vz, bp.vz, alpha);
+      dst.jy = bp.jy;
+      dst.hp = bp.hp;
+      dst.sh = bp.sh;
+      dst.cz = bp.cz;
+    }
 
-    const humans = b.h.map((bh, i) => {
-      const ah = a.h[i] || bh;
-      return {
-        ...bh,
-        x: lerp(ah.x, bh.x, alpha),
-        z: lerp(ah.z, bh.z, alpha),
-        y: lerp(ah.y, bh.y, alpha),
-        ya: lerp(ah.ya || 0, bh.ya || 0, alpha),
-        r: lerp(ah.r, bh.r, alpha),
-        ph: lerp(ah.ph, bh.ph, alpha),
-      };
-    });
+    // Match humans by stable ID so 100m reinforcements never cause a 1-frame index swap jump!
+    const prevMap = this._prevHumanMap;
+    prevMap.clear();
+    for (let i = 0; i < a.h.length; i++) {
+      const ah = a.h[i];
+      prevMap.set(ah.id, ah);
+    }
 
-    return { ...b, p: players, h: humans };
+    const hOut = this._interpHumans;
+    hOut.length = b.h.length;
+    for (let i = 0; i < b.h.length; i++) {
+      const bh = b.h[i];
+      const ah = prevMap.get(bh.id) || bh;
+      let dst = hOut[i];
+      if (!dst) {
+        dst = {};
+        hOut[i] = dst;
+      }
+      dst.id = bh.id;
+      dst.x = lerp(ah.x, bh.x, alpha);
+      dst.z = lerp(ah.z, bh.z, alpha);
+      dst.y = Math.max(0, lerp(ah.y, bh.y, alpha));
+      dst.s = bh.s;
+      dst.ya = lerp(ah.ya || 0, bh.ya || 0, alpha);
+      dst.r = lerp(ah.r, bh.r, alpha);
+      dst.ph = lerp(ah.ph, bh.ph, alpha);
+      dst.c = bh.c;
+    }
+
+    const st = this._interpState;
+    st.so = b.so;
+    st.fg = b.fg;
+    st.ph = b.ph;
+    st.cd = b.cd;
+    st.cp = b.cp;
+    st.o = b.o;
+    st.p = pOut;
+    st.h = hOut;
+    return st;
   }
 
   _updateHud(state, focusSlot, dt) {
     const me = state.p[this.mySlot] || state.p[0];
     const rival = state.p.length === 2 ? state.p[1 - this.mySlot] : null;
     const focus = state.p[focusSlot] || me;
+    const cache = this._hudCache;
 
-    this.el.hudDistance.textContent = `${Math.floor(focus.z)} m`;
+    const distText = `${Math.floor(focus.z)} m`;
+    if (distText !== cache.dist) {
+      cache.dist = distText;
+      this.el.hudDistance.textContent = distText;
+    }
 
-    if (rival && !state.so) {
-      this.el.hudRival.hidden = false;
+    const hideRival = !(rival && !state.so);
+    if (hideRival !== cache.rivalHidden) {
+      cache.rivalHidden = hideRival;
+      this.el.hudRival.hidden = hideRival;
+    }
+    if (!hideRival) {
+      let rivalText;
       if (!rival.al) {
-        this.el.hudRival.textContent = rival.sh
+        rivalText = rival.sh
           ? `相手粉々 (${Math.floor(rival.cz)}m)`
           : `相手捕獲 (${Math.floor(rival.cz)}m)`;
       } else {
         const diff = Math.round(rival.z - me.z);
         if (diff === 0) {
-          this.el.hudRival.textContent = '相手 同距離';
+          rivalText = '相手 同距離';
         } else {
-          const sign = diff > 0 ? '+' : '';
-          this.el.hudRival.textContent = `相手 ${sign}${diff}m`;
+          rivalText = `相手 ${diff > 0 ? '+' : ''}${diff}m`;
         }
       }
-    } else {
-      this.el.hudRival.hidden = true;
+      if (rivalText !== cache.rivalText) {
+        cache.rivalText = rivalText;
+        this.el.hudRival.textContent = rivalText;
+      }
     }
 
     let closestGap = 999;
     if (focus.al) {
-      for (const h of state.h) {
+      for (let i = 0; i < state.h.length; i++) {
+        const h = state.h[i];
         if (h.s !== 'chasing' && h.s !== 'diving') continue;
         const gap = focus.z - h.z;
         if (gap > -0.5 && gap < closestGap) closestGap = gap;
       }
     }
     const danger = focus.al && closestGap < 3.0 && (state.ph === 'playing' || state.ph === 'last_spurt');
-    this.el.dangerVignette.classList.toggle('warn', danger);
+    if (danger !== cache.danger) {
+      cache.danger = danger;
+      this.el.dangerVignette.classList.toggle('warn', danger);
+    }
 
     // Seamless countdown digit (zero blank gap frames between 3, 2, 1!)
     if (state.ph === 'countdown') {
-      this.el.centerBanner.textContent = String(Math.max(1, state.cd || 1));
-      this.el.centerBanner.className = 'center-banner';
-      this.el.centerBanner.hidden = false;
+      const cd = Math.max(1, state.cd || 1);
+      if (cache.bannerCd !== cd) {
+        cache.bannerCd = cd;
+        this.el.centerBanner.textContent = String(cd);
+        this.el.centerBanner.className = 'center-banner';
+        this.el.centerBanner.hidden = false;
+      }
     } else if (this.hudBannerTimer > 0) {
+      cache.bannerCd = -1;
       this.hudBannerTimer -= dt;
-      if (this.hudBannerTimer <= 0) {
+      if (this.hudBannerTimer <= 0 && !this.el.centerBanner.hidden) {
         this.el.centerBanner.hidden = true;
       }
-    } else {
-      this.el.centerBanner.hidden = true;
+    } else if (cache.bannerCd !== 0) {
+      cache.bannerCd = 0;
+      if (!this.el.centerBanner.hidden) this.el.centerBanner.hidden = true;
     }
 
     // Solo start prompt stays visible only while waiting for first touch
-    this.el.startPrompt.hidden = state.ph !== 'wait_input';
+    const hideStart = state.ph !== 'wait_input';
+    if (hideStart !== cache.startHidden) {
+      cache.startHidden = hideStart;
+      this.el.startPrompt.hidden = hideStart;
+    }
 
     // 2P joystick hint dismisses immediately on first touch or after timer
+    let hideSwipe = true;
     if (!state.so && !this.hasTouchedInMatch && this.swipeHintTimer > 0 && state.ph === 'playing') {
       this.swipeHintTimer -= dt;
-      this.el.swipeHint.hidden = this.swipeHintTimer <= 0;
-    } else {
-      this.el.swipeHint.hidden = true;
+      hideSwipe = this.swipeHintTimer <= 0;
+    }
+    if (hideSwipe !== cache.swipeHidden) {
+      cache.swipeHidden = hideSwipe;
+      this.el.swipeHint.hidden = hideSwipe;
     }
   }
 
-  _loop(now) {
-    const dt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
+  _collectLocalInput() {
+    let jx = this.joyX;
+    let jy = this.joyY;
+    if (!this.joyActive) {
+      jx = 0;
+      jy = 0;
+      if (this.keys.has('arrowleft') || this.keys.has('a')) jx -= 1;
+      if (this.keys.has('arrowright') || this.keys.has('d')) jx += 1;
+      if (this.keys.has('arrowup') || this.keys.has('w')) jy += 1;
+      if (this.keys.has('arrowdown') || this.keys.has('s')) jy -= 1;
+    }
+    return { joyX: jx, joyY: jy };
+  }
+
+  _loop() {
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.0005, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
-    // Stream joystick or keyboard axes at ~30Hz while active
-    if (
-      this.mode === 'playing' &&
-      this.currSnap &&
-      (this.currSnap.ph === 'playing' || this.currSnap.ph === 'last_spurt') &&
-      now - this.lastInputSend >= 30
-    ) {
-      let jx = this.joyX;
-      let jy = this.joyY;
-
-      if (!this.joyActive) {
-        jx = 0;
-        jy = 0;
-        if (this.keys.has('arrowleft') || this.keys.has('a')) jx -= 1;
-        if (this.keys.has('arrowright') || this.keys.has('d')) jx += 1;
-        if (this.keys.has('arrowup') || this.keys.has('w')) jy += 1;
-        if (this.keys.has('arrowdown') || this.keys.has('s')) jy -= 1;
+    if (this.mode === 'playing' && this.currSnap) {
+      const isLocal = this.net.isLocalHost();
+      const activePhase = this.currSnap.ph === 'playing' || this.currSnap.ph === 'last_spurt';
+      if (isLocal) {
+        // Apply local input immediately BEFORE advancing physics (0ms input lag!)
+        if (activePhase) {
+          this.net.sendInput(this._collectLocalInput());
+        }
+        this.net.advanceHost(now);
+      } else if (activePhase && now - this.lastInputSend >= 30) {
+        this.net.sendInput(this._collectLocalInput());
+        this.lastInputSend = now;
       }
-
-      this.net.sendInput({ joyX: jx, joyY: jy });
-      this.lastInputSend = now;
     }
 
     if ((this.mode === 'playing' || this.mode === 'result') && this.currSnap) {
@@ -1049,16 +1165,18 @@ class CheeseRollingApp {
 
       // Soft translucent dust puffs + diegetic crumbling warning flakes when critically chipped (hp <= 30)!
       if (this.mode === 'playing' && (interp.ph === 'playing' || interp.ph === 'last_spurt')) {
-        for (const pl of interp.p) {
+        const dtScale = dt * 60;
+        for (let i = 0; i < interp.p.length; i++) {
+          const pl = interp.p[i];
           if (!pl.al) continue;
-          if (interp.fg && pl.hp <= 30 && Math.random() < 0.085) {
+          if (interp.fg && pl.hp <= 30 && Math.random() < 0.085 * dtScale) {
             this.renderer.spawnCheeseChunks(pl.x, pl.z - 0.14, pl.y + 0.24, 1, false);
           }
           if (pl.y >= 0.08) continue;
-          if ((pl.md || pl.bs) && Math.random() < 0.16) {
+          if ((pl.md || pl.bs) && Math.random() < 0.14 * dtScale) {
             const ptCol = pl.md ? '#7c4d2b' : '#efc72c';
             this.renderer.spawnBurst(pl.x, pl.z - 0.3, 0.06, ptCol, 1, 0.45);
-          } else if (Math.abs(pl.tl) > 0.34 && Math.random() < 0.14) {
+          } else if (Math.abs(pl.tl) > 0.34 && Math.random() < 0.12 * dtScale) {
             this.renderer.spawnBurst(pl.x, pl.z - 0.3, 0.05, '#cde8a0', 1, 0.4);
           }
         }
@@ -1072,7 +1190,7 @@ class CheeseRollingApp {
       this.renderer.renderIdle(dt);
     }
 
-    requestAnimationFrame((t) => this._loop(t));
+    requestAnimationFrame(() => this._loop());
   }
 }
 

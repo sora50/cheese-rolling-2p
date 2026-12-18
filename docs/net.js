@@ -1,13 +1,13 @@
 /**
- * Serverless P2P WebRTC Multiplayer Transport (PeerJS DataChannel) — v12
+ * Serverless P2P WebRTC Multiplayer Transport (PeerJS DataChannel) — v13
  *
  * - Supports both 'classic' (通常) and 'fragile' (欠けチーズ耐久) modes in 1P Solo & 2P Online!
  * - Pure Solo Mode: 1-cheese survival launching straight from 'wait_input' on first touch
  * - Online 2P Mode: Host (1P) creates 4-char room code (`chz2p-<CODE>`), selects game mode,
- *   and runs authoritative 30Hz CheeseMatch simulation via real-time fixed-timestep accumulator
+ *   and runs authoritative 30Hz CheeseMatch synced directly to requestAnimationFrame (zero stutter!)
  */
 
-import { CheeseMatch, DT } from './engine.js?v=12';
+import { CheeseMatch, DT } from './engine.js?v=13';
 
 const PEER_PREFIX = 'chz2p-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -471,6 +471,90 @@ export class P2PNetworkClient {
     }
   }
 
+  isLocalHost() {
+    return (this.role === 'solo' || this.role === 'host') && Boolean(this.match);
+  }
+
+  getInterpAlpha() {
+    if (!this.match || this.match.phase === 'wait_input' || this.match.phase === 'finished') {
+      return 1;
+    }
+    return Math.min(1, Math.max(0, this._accum / DT));
+  }
+
+  advanceHost(now = performance.now()) {
+    if (!this.match || (this.role !== 'solo' && this.role !== 'host')) return;
+    if (this.match.phase === 'finished') return;
+
+    // In Solo wait_input, stay frozen cleanly until first touch/key launches the run
+    if (this.match.phase === 'wait_input') {
+      this._lastTickTime = now;
+      this._accum = 0;
+      return;
+    }
+
+    const rawDt = Math.min(0.1, Math.max(0, (now - this._lastTickTime) / 1000));
+    this._lastTickTime = now;
+    this._accum += rawDt;
+
+    const mergedEvents = [];
+    let lastSnap = null;
+    let steps = 0;
+
+    while (this._accum >= DT && steps < 4) {
+      this._accum -= DT;
+      const snap = this.match.step();
+      if (snap.e && snap.e.length > 0) {
+        mergedEvents.push(...snap.e);
+      }
+      // Emit each step locally so prevSnap -> currSnap are always exact adjacent ticks
+      this._emitLocal({ type: 'tick', d: snap });
+      lastSnap = snap;
+      steps += 1;
+      if (this.match.phase === 'finished') {
+        this._accum = 0;
+        break;
+      }
+    }
+
+    // Clamp excess accumulator after max-steps catchup so motion never rubber-bands
+    if (this._accum >= DT) {
+      this._accum = DT * 0.99;
+    }
+
+    if (lastSnap && this.role === 'host' && this.conn && this.conn.open) {
+      this._sendPeer({
+        type: 'tick',
+        d: steps > 1 ? { ...lastSnap, e: mergedEvents } : lastSnap,
+      });
+    }
+
+    if (this.match && this.match.phase === 'finished') {
+      const summary = this.match.getResultSummary();
+      if (!summary.solo) {
+        this.stats.matchesPlayed += 1;
+        if (summary.winnerSlot === 0 || summary.winnerSlot === 1) {
+          this.stats.wins[summary.winnerSlot] += 1;
+        }
+        for (const pr of summary.players) {
+          if (pr.distance > this.stats.bestDistance) {
+            this.stats.bestDistance = pr.distance;
+            this.stats.bestHolder = pr.name;
+          }
+        }
+      }
+      this._stopLoop();
+      this._broadcast({
+        type: 'match_result',
+        summary,
+        stats: this.stats,
+      });
+      if (!summary.solo) {
+        this._broadcast(this._buildRoomState());
+      }
+    }
+  }
+
   _startHostMatch() {
     this._stopLoop();
 
@@ -501,65 +585,19 @@ export class P2PNetworkClient {
       snapshot: this.match.getSnapshot(),
     });
 
-    // Real-time fixed-timestep accumulator (exact 30Hz wall-clock timing, zero countdown drift!)
+    // Driven directly inside requestAnimationFrame via advanceHost(now) for zero-stutter 60/120fps!
     this._lastTickTime = performance.now();
     this._accum = 0;
 
-    this.loopTimer = setInterval(() => {
-      if (!this.match) return;
-      const now = performance.now();
-      const rawDt = Math.min(0.1, Math.max(0, (now - this._lastTickTime) / 1000));
-      this._lastTickTime = now;
-
-      // In Solo wait_input, stay frozen cleanly until first touch/key launches the run
-      if (this.match.phase === 'wait_input') {
-        this._accum = 0;
-        return;
-      }
-
-      this._accum += rawDt;
-      const mergedEvents = [];
-      let lastSnap = null;
-      let steps = 0;
-
-      while (this._accum >= DT && steps < 3) {
-        this._accum -= DT;
-        lastSnap = this.match.step();
-        if (lastSnap.e && lastSnap.e.length > 0) {
-          mergedEvents.push(...lastSnap.e);
+    // Gentle background safety fallback ONLY for 2P host if host's browser tab is temporarily hidden
+    if (!isSolo) {
+      this.loopTimer = setInterval(() => {
+        if (!this.match || this.match.phase === 'finished') return;
+        const now = performance.now();
+        if (now - this._lastTickTime > 120) {
+          this.advanceHost(now);
         }
-        steps += 1;
-        if (this.match.phase === 'finished') break;
-      }
-
-      if (!lastSnap) return;
-      lastSnap.e = mergedEvents;
-      this._broadcast({ type: 'tick', d: lastSnap });
-
-      if (this.match.phase === 'finished') {
-        const summary = this.match.getResultSummary();
-        if (!summary.solo) {
-          this.stats.matchesPlayed += 1;
-          if (summary.winnerSlot === 0 || summary.winnerSlot === 1) {
-            this.stats.wins[summary.winnerSlot] += 1;
-          }
-          for (const pr of summary.players) {
-            if (pr.distance > this.stats.bestDistance) {
-              this.stats.bestDistance = pr.distance;
-              this.stats.bestHolder = pr.name;
-            }
-          }
-        }
-        this._stopLoop();
-        this._broadcast({
-          type: 'match_result',
-          summary,
-          stats: this.stats,
-        });
-        if (!summary.solo) {
-          this._broadcast(this._buildRoomState());
-        }
-      }
-    }, 16);
+      }, 100);
+    }
   }
 }
